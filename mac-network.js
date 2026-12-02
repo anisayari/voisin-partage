@@ -11,12 +11,12 @@ async function identify() {
   const { stdout } = await run('/sbin/route', ['-n', 'get', 'default'], { timeout: 1500 });
   const gateway = stdout.match(/^\s*gateway:\s*([\d.]+)\s*$/m)?.[1];
   const iface = stdout.match(/^\s*interface:\s*(en\d+)\s*$/m)?.[1];
-  if (!gateway || !iface) throw new Error('Réseau local non identifiable.');
+  if (!gateway || !iface) throw new Error('Could not identify the local network.');
   const arp = await run('/usr/sbin/arp', ['-n', gateway], { timeout: 1500 });
   const match = arp.stdout.match(/\bat ((?:[\da-f]{1,2}:){5}[\da-f]{1,2}) on (\w+)/i);
-  if (!match || match[2] !== iface) throw new Error('Routeur non identifiable.');
+  if (!match || match[2] !== iface) throw new Error('Could not identify the router.');
   const link = os.networkInterfaces()[iface]?.find(ip => ip.family === 'IPv4');
-  if (!link) throw new Error('Interface indisponible.');
+  if (!link) throw new Error('The network interface is unavailable.');
   return { ip: link.address, signature: createHash('sha256').update([iface, gateway, match[1], link.cidr].join('|')).digest('hex') };
 }
 export async function trustMac(allow) {
@@ -32,9 +32,9 @@ export function watchMac(report) {
     try {
       const { signature, ip } = await identify();
       if (signature === await fs.readFile(settings, 'utf8')) ips = [ip];
-    } catch { /* Toute identification incomplète bloque le partage. */ }
+    } catch { /* Incomplete identification blocks network sharing. */ }
     if (stopped) return;
-    report(ips, 'Réseau non autorisé. Autorise ton réseau domestique depuis le menu Voisin.');
+    report(ips, 'Network not trusted. To share at home, trust your home network in the Voisin menu.');
     timer = setTimeout(check, 1200);
   }
   check();

@@ -9,10 +9,10 @@ try { read = new Set(JSON.parse(localStorage.getItem('voisin-read') || '[]')); }
 catch { read = new Set(); }
 
 function sizeText(n) {
-  const units = ['o', 'Kio', 'Mio', 'Gio', 'Tio'];
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return n.toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' ' + units[i];
+  return n.toLocaleString('en', { maximumFractionDigits: 1 }) + ' ' + units[i];
 }
 function newId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -32,9 +32,9 @@ function details(title, subtitle) {
   box.append(element('strong', title), element('small', subtitle));
   return box;
 }
-const countText = n => n + (n === 1 ? ' fichier' : ' fichiers');
+const countText = n => n + (n === 1 ? ' file' : ' files');
 const mine = file => file.device ? file.device === device : pc && file.source === 'PC';
-const source = file => mine(file) ? 'Cet appareil' : file.source === 'PC' ? 'Ordinateur hôte' : 'Appareil associé';
+const source = file => mine(file) ? 'This device' : file.source === 'PC' ? 'Host computer' : 'Paired device';
 function openThread(id) {
   currentThread = id;
   renderDialog();
@@ -48,10 +48,10 @@ function renderDialog() {
   const rows = files.map(file => {
     if (!read.has(file.id)) { read.add(file.id); changed = true; }
     const row = element('li');
-    const link = element('a', 'Télécharger', 'download');
+    const link = element('a', 'Download', 'download');
     link.href = '/f/' + file.id;
     link.download = file.name;
-    link.setAttribute('aria-label', 'Télécharger ' + file.name);
+    link.setAttribute('aria-label', 'Download ' + file.name);
     row.append(details(file.name, source(file) + ' · ' + sizeText(file.size)), link);
     return row;
   });
@@ -68,18 +68,18 @@ function renderThreads() {
     const fresh = files.filter(f => !mine(f) && !read.has(f.id)).length;
     if (fresh && !latestUnread) latestUnread = { id, fresh, file: files.find(f => !mine(f) && !read.has(f.id)) };
     const latest = files[0];
-    const time = new Date(latest.date).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-    const text = fresh ? countText(fresh) + (fresh === 1 ? ' reçu' : ' reçus') : source(latest);
+    const time = new Date(latest.date).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' });
+    const text = fresh ? countText(fresh) + ' received' : source(latest);
     const box = details(files[files.length - 1].name, [text, countText(files.length), time].join(' · '));
     if (fresh) box.lastChild.className = 'fresh';
-    const button = element('button', 'Ouvrir l’échange', 'open');
+    const button = element('button', 'Open exchange', 'open');
     button.onclick = () => openThread(id);
     row.append(box, button); rows.push(row);
   }
   $('threads').replaceChildren(...rows);
   $('arrival').hidden = !latestUnread;
   if (latestUnread) {
-    $('arrival-text').textContent = latestUnread.fresh === 1 ? 'Fichier reçu · ' + latestUnread.file.name : latestUnread.fresh + ' fichiers reçus';
+    $('arrival-text').textContent = latestUnread.fresh === 1 ? 'File received · ' + latestUnread.file.name : latestUnread.fresh + ' files received';
     $('arrival-open').onclick = () => openThread(latestUnread.id);
   }
   $('count').textContent = groups.size;
@@ -95,7 +95,7 @@ function syncActivity() {
 function meter(label, loaded, total, done = false) {
   const percent = done ? 100 : total ? Math.min(99, Math.floor(100 * loaded / total)) : 0;
   const wrap = element('div', '', 'meter'), title = element('div');
-  title.append(element('b', label), element('span', percent + ' %'));
+  title.append(element('b', label), element('span', percent + '%'));
   const progress = element('progress');
   progress.max = 100; progress.value = percent;
   progress.setAttribute('aria-label', label);
@@ -104,7 +104,7 @@ function meter(label, loaded, total, done = false) {
 }
 function showPairing() {
   if ($('exchange').open) $('exchange').close();
-  $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Partage local';
+  $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Local file sharing';
 }
 async function pair(code = '') {
   const res = await fetch('/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': code } });
@@ -116,23 +116,23 @@ async function refresh() {
   const res = await fetch('/api/state');
   if (id !== refreshId) return;
   if (res.status === 401) return pc ? pair() : showPairing();
-  if (!res.ok) throw new Error('Partage indisponible.');
+  if (!res.ok) throw new Error('Sharing is unavailable.');
   const data = await res.json();
   if (id !== refreshId) return;
   $('pairing').hidden = true; $('room').hidden = false;
   $('stop').hidden = !data.onPC;
-  $('connection').textContent = data.onPC ? 'Ordinateur hôte' : 'Appareil associé';
+  $('connection').textContent = data.onPC ? 'Host computer' : 'Paired device';
   $('invite').hidden = !data.invitation?.url;
   $('network').hidden = !data.onPC || !$('invite').hidden;
   $('guest').hidden = data.onPC;
-  $('side-title').textContent = data.onPC ? 'Associer un appareil' : 'Appareil connecté';
+  $('side-title').textContent = data.onPC ? 'Pair a device' : 'Connected device';
   $('network-message').textContent = data.networkMessage || '';
   if (data.invitation?.url) {
     $('digits').textContent = data.invitation.code.replace(/(.{4})(.{4})/, '$1 $2');
     $('address').textContent = data.invitation.url;
     if ($('qr').getAttribute('src') !== data.invitation.qr) $('qr').src = data.invitation.qr;
   } else { $('digits').textContent = ''; $('qr').removeAttribute('src'); $('address').textContent = ''; }
-  $('incoming').replaceChildren(...(data.uploads || []).map(u => meter('Réception · ' + u.name, u.loaded, u.size)));
+  $('incoming').replaceChildren(...(data.uploads || []).map(u => meter('Receiving · ' + u.name, u.loaded, u.size)));
   syncActivity();
   const next = JSON.stringify([data.device, data.files]);
   if (signature === next) return;
@@ -153,8 +153,8 @@ function upload(file, exchange, onProgress) {
     xhr.setRequestHeader('X-Voisin-Name', encodeURIComponent(file.name));
     xhr.setRequestHeader('X-Voisin-Exchange', exchange);
     xhr.upload.onprogress = e => onProgress(e.loaded);
-    xhr.onerror = () => reject(new Error('Connexion interrompue.'));
-    xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.response?.error || 'Envoi interrompu.'));
+    xhr.onerror = () => reject(new Error('Connection interrupted.'));
+    xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.response?.error || 'Upload interrupted.'));
     xhr.responseType = 'json'; xhr.send(file);
   });
 }
@@ -170,13 +170,13 @@ async function enqueue(files, exchange = newId()) {
       let loaded = 0, success = 0;
       for (const file of batch.files) {
         const update = bytes => {
-          $('outgoing').replaceChildren(meter('Envoi · ' + file.name, loaded + bytes, total)); syncActivity();
+          $('outgoing').replaceChildren(meter('Sending · ' + file.name, loaded + bytes, total)); syncActivity();
         };
         update(0);
         try { await upload(file, batch.exchange, update); success++; loaded += file.size; }
         catch (error) { $('errors').append(element('li', file.name + ' · ' + error.message)); }
       }
-      $('outgoing').replaceChildren(meter(countText(success) + (success === 1 ? ' envoyé' : ' envoyés'), loaded, total, success === batch.files.length));
+      $('outgoing').replaceChildren(meter(countText(success) + ' sent', loaded, total, success === batch.files.length));
       syncActivity();
       await refresh().catch(error => notice(error.message));
     }
@@ -201,11 +201,11 @@ document.addEventListener('click', event => {
   const id = newId(), url = new URL(link.href);
   url.searchParams.set('job', id); link.href = url.href;
   const row = element('div'); $('downloads').prepend(row);
-  const title = url.pathname.startsWith('/zip/') ? 'Archive ZIP' : link.download;
+  const title = url.pathname.startsWith('/zip/') ? 'ZIP archive' : link.download;
   const paint = (text, loaded, total, done) => {
     row.replaceChildren(meter(text, loaded, total, done)); syncActivity();
   };
-  paint('Téléchargement · ' + title, 0, 0);
+  paint('Downloading · ' + title, 0, 0);
   const start = Date.now();
   async function poll() {
     try {
@@ -215,21 +215,21 @@ document.addEventListener('click', event => {
       const job = await res.json();
       if (job.state === 'error') throw new Error();
       const done = job.state === 'done';
-      paint((done ? 'Transmis au navigateur · ' : 'Téléchargement · ') + title, job.loaded, job.total, done);
+      paint((done ? 'Delivered to browser · ' : 'Downloading · ') + title, job.loaded, job.total, done);
       if (!done) return setTimeout(poll, 350);
       setTimeout(() => { row.remove(); syncActivity(); }, 15000);
-    } catch { row.replaceChildren(element('p', 'Téléchargement interrompu · ' + title)); syncActivity(); }
+    } catch { row.replaceChildren(element('p', 'Download interrupted · ' + title)); syncActivity(); }
   }
   setTimeout(poll, 200);
 });
 $('stop').onclick = async () => {
-  if (!confirm('Arrêter le partage sur cet ordinateur ?')) return;
+  if (!confirm('Stop sharing on this computer?')) return;
   try {
     const res = await fetch('/api/stop', { method: 'POST', headers: { 'X-Voisin': '1' } });
     if (!res.ok) throw new Error();
-    ++refreshId; $('room').hidden = true; $('connection').textContent = 'Hors ligne';
-    notice('Partage arrêté. Utilise le menu Voisin pour le réactiver.');
-  } catch { notice('Impossible d’arrêter le partage.'); }
+    ++refreshId; $('room').hidden = true; $('connection').textContent = 'Offline';
+    notice('Sharing stopped. Use the Voisin menu to turn it back on.');
+  } catch { notice('Could not stop sharing.'); }
 };
 document.querySelector('form').onsubmit = event => {
   event.preventDefault(); pair($('pin').value).catch(error => notice(error.message));
@@ -240,7 +240,7 @@ try { if (!pc && /^\d{8}$/.test(code)) await pair(code); else await refresh(); }
 catch (error) { showPairing(); notice(error.message); }
 async function tick() {
   if (!document.hidden && !$('room').hidden) {
-    try { await refresh(); } catch { $('connection').textContent = 'Connexion interrompue'; }
+    try { await refresh(); } catch { $('connection').textContent = 'Connection interrupted'; }
   }
   setTimeout(tick, 1200);
 }

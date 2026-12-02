@@ -15,7 +15,7 @@ export function archive(files, directory) {
     for (let n = 2; names.has(name.toLowerCase()); n++) name = base + ' (' + n + ')' + ext;
     names.add(name.toLowerCase());
     zip.addReadStreamLazy(name, { size: file.size, compress: false, mtime: new Date(file.date) }, cb => {
-      if (stopped) return cb(new Error('Téléchargement interrompu.'));
+      if (stopped) return cb(new Error('Download interrupted.'));
       input = createReadStream(path.join(directory, file.id, 'contenu', file.name));
       input.on('error', error => zip.outputStream.destroy(error));
       cb(null, input);

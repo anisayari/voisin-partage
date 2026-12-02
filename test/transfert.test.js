@@ -15,7 +15,7 @@ async function pair(url, code = '') {
   return res.headers.get('set-cookie').split(';')[0];
 }
 
-test('association, transferts binaires, doublons et persistance', async t => {
+test('pairs devices and preserves binary files, duplicate names and uploads across restarts', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-test-'));
   const isolated = { directory, port: 0,
     selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
@@ -32,7 +32,7 @@ test('association, transferts binaires, doublons et persistance', async t => {
   if (app.lanUrl) {
     const denied = await fetch(mobile + '/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': 'incorrect' } });
     assert.equal(denied.status, 401);
-  } else t.diagnostic('Aucune interface privée, transfert via la boucle locale.');
+  } else t.diagnostic('No private interface available. Using loopback.');
   const mobileCookie = await pair(mobile, state.invitation.code);
   if (app.lanUrl) {
     const remoteState = await (await fetch(mobile + '/api/state', { headers: { cookie: mobileCookie } })).json();
@@ -65,7 +65,7 @@ test('association, transferts binaires, doublons et persistance', async t => {
   assert.deepEqual(new Set(restored.files.map(file => file.id)), new Set([a.id, b.id]));
 });
 
-test('ferme un transfert actif en passant du privé au public et révoque la session distante', async t => {
+test('closes an active transfer and revokes the remote session when the network becomes public', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-reseau-'));
   let report;
   const ip = '127.0.0.2';
@@ -80,7 +80,7 @@ test('ferme un transfert actif en passant du privé au public et révoque la ses
   await assert.rejects(fetch(lan));
   const waitUntil = async check => {
     for (let i = 0; i < 80; i++) { if (await check()) return; await delay(25); }
-    assert.fail('Transition réseau non observée.');
+    assert.fail('Network transition was not observed.');
   };
   report([ip], 'Privé');
   await waitUntil(() => app.lanUrl);

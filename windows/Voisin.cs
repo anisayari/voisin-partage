@@ -41,20 +41,20 @@ class Voisin : ApplicationContext {
     }
     Voisin() {
         title = Item("Voisin", null); title.Enabled = false;
-        web = Item("Ouvrir l’interface web", (s,e) => Process.Start(Home));
-        qr = Item("Afficher le QR code", (s,e) => ShowQR());
+        web = Item("Open web interface", (s,e) => Process.Start(Home));
+        qr = Item("Show QR code", (s,e) => ShowQR());
         menu.Items.Add(new ToolStripSeparator());
-        toggle = Item("Activer Voisin", async (s,e) => await SetActive(!active));
-        login = Item("Lancer à l’ouverture de session", (s,e) => {
+        toggle = Item("Turn on Voisin", async (s,e) => await SetActive(!active));
+        login = Item("Launch at login", (s,e) => {
             using (var key = Registry.CurrentUser.CreateSubKey(RunKey)) {
                 if (key.GetValue("VoisinPartage") != null) key.DeleteValue("VoisinPartage");
                 else key.SetValue("VoisinPartage", "\"" + Application.ExecutablePath + "\"");
             }
             DrawMenu();
         });
-        Item("Paramètres réseau Windows", (s,e) => Process.Start("ms-settings:network-status"));
+        Item("Windows network settings", (s,e) => Process.Start("ms-settings:network-status"));
         menu.Items.Add(new ToolStripSeparator());
-        Item("Quitter Voisin", async (s,e) => {
+        Item("Quit Voisin", async (s,e) => {
             if (active && !await Stop()) return;
             icon.Visible = false; timer.Stop(); icon.Dispose(); ExitThread();
         });
@@ -70,7 +70,7 @@ class Voisin : ApplicationContext {
             using (var temp = Icon.FromHandle(handle)) icon.Icon = (Icon)temp.Clone();
             DestroyIcon(handle);
         }
-        icon.Text = "Voisin · Partage local"; icon.ContextMenuStrip = menu; icon.Visible = true;
+        icon.Text = "Voisin · Local file sharing"; icon.ContextMenuStrip = menu; icon.Visible = true;
         icon.MouseClick += (s,e) => { if (e.Button == MouseButtons.Left) menu.Show(Cursor.Position); };
         DrawMenu();
         timer.Interval = 2000;
@@ -111,8 +111,8 @@ class Voisin : ApplicationContext {
         finally { updating = false; DrawMenu(); }
     }
     void DrawMenu() {
-        title.Text = !active ? "Voisin · Désactivé" : invitation == null ? "Voisin · Accès local uniquement" : "Voisin · Partage actif";
-        toggle.Text = active ? "Désactiver Voisin" : "Activer Voisin";
+        title.Text = !active ? "Voisin · Off" : invitation == null ? "Voisin · This computer only" : "Voisin · Sharing is on";
+        toggle.Text = active ? "Turn off Voisin" : "Turn on Voisin";
         web.Enabled = active; qr.Enabled = invitation != null;
         login.Checked = Registry.GetValue(@"HKEY_CURRENT_USER\" + RunKey, "VoisinPartage", null) != null;
         if (qrWindow != null && (invitation == null || lastCode != (string)invitation["code"])) qrWindow.Close();
@@ -138,7 +138,7 @@ class Voisin : ApplicationContext {
     void ShowQR() {
         if (invitation == null) return;
         if (qrWindow != null) { qrWindow.Activate(); return; }
-        var window = new Form { Text = "Voisin · Associer un appareil", ClientSize = new Size(330,330),
+        var window = new Form { Text = "Voisin · Pair a device", ClientSize = new Size(330,330),
             StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false };
         var data = Convert.FromBase64String(((string)invitation["qr"]).Split(',')[1]);
         var photo = new PictureBox { Size = new Size(200,200), Location = new Point(65,12) };

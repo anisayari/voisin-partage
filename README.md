@@ -1,43 +1,55 @@
 # Voisin
 
-Voisin échange des fichiers de tout type sur ton réseau local. Un ordinateur héberge l’espace. Les autres appareils le rejoignent avec leur navigateur.
+Share files between a computer and a phone on the same local network. Run Voisin on Windows or macOS and scan the QR code with the other device. Its browser can send files, receive them and reply in the same exchange.
 
-## Windows
+[Download for macOS](https://github.com/anisayari/voisin-partage/releases/latest/download/Voisin-macOS.zip) · [Get the Windows project](https://github.com/anisayari/voisin-partage/archive/refs/heads/main.zip)
 
-Installer Node.js 22 ou plus récent puis double-cliquer sur **Ouvrir Voisin.cmd**. Le premier lancement installe les dépendances, construit l’application de bureau et ajoute **Voisin** au menu Démarrer. Les lancements suivants fonctionnent hors ligne.
+![The host dashboard with the file drop area and device pairing card](docs/media/desktop.png)
 
-Cliquer sur l’icône violette à deux flèches près de l’horloge (elle peut se trouver dans les icônes masquées). Le menu permet d’ouvrir l’interface web, d’afficher le QR code, d’activer ou désactiver le serveur et de choisir le lancement à l’ouverture de session. Cette dernière option est désactivée par défaut.
+## From pairing to download
 
-## macOS 13 et versions ultérieures
+![A host pairs a second browser, sends two files, receives a reply, and downloads the exchange as a ZIP](docs/media/exchange.gif)
 
-Décompresser **Voisin-macOS.zip**, placer **Voisin.app** dans **Applications** et l’ouvrir. Le paquet contient le serveur et son runtime pour Mac Intel et Apple Silicon. Le menu à deux flèches en haut de l’écran permet d’ouvrir l’interface ou le QR code et de gérer le serveur et le démarrage. Sur ton réseau domestique, choisir **Autoriser ce réseau domestique…** pour ouvrir les transferts. **Oublier le réseau autorisé** révoque cette autorisation. La distribution utilise une signature locale ad hoc et ne bénéficie pas de la notarisation Apple.
+1. **Pair.** Open **Show QR code** on the host. Scan it on the other device, or open the displayed address and enter the eight-digit code.
+2. **Send.** Drop one or more files onto the host page or select **Choose files**. A batch starts one exchange. Either device can send first.
+3. **Reply.** On the receiving device, select **Open exchange**, then **Reply with files**. Keep the page open to see incoming files and transfer progress.
+4. **Save.** Select **Download** beside a file or **Download all** inside the exchange to save a ZIP. **Download all** on the dashboard includes every exchange. Duplicate names get numbered inside the archive.
 
-Pour reconstruire le paquet sur un Mac avec Node.js et les outils de développement Apple, lancer `npm ci` et `bash macos/build.sh`.
+<img src="docs/media/mobile-exchange.png" width="300" alt="Mobile exchange with files from both devices, reply and download buttons, and a completed upload">
 
-## Échanger des fichiers
+The walkthrough uses two isolated browser sessions and sample files. The pairing code shown in the images has expired.
 
-1. Sur l’hôte, ouvrir **Afficher le QR code**. Depuis le téléphone, scanner le code sur le même réseau, ou ouvrir l’adresse et saisir les huit chiffres. Un autre ordinateur peut rejoindre cet espace de la même façon.
-2. Choisir **Choisir des fichiers** ou déposer plusieurs fichiers. Ils forment un échange.
-3. Sur l’autre appareil, cliquer sur **Ouvrir l’échange**. **Répondre avec des fichiers** ajoute des fichiers dans ce même échange. Laisser la page ouverte pour voir les réceptions en direct.
-4. **Tout télécharger** dans un échange crée son ZIP. Le même bouton sur la page principale crée un ZIP de tous les échanges. Les noms identiques reçoivent un suffixe dans l’archive. Chaque fichier peut aussi être téléchargé séparément.
-5. Les barres indiquent les octets envoyés, reçus par le serveur ou transmis au navigateur. Le navigateur termine l’enregistrement sur l’appareil.
+## Install
 
-## Réseau et accès
+| Host | First launch | Desktop controls |
+| --- | --- | --- |
+| Windows | Install Node.js 22 or later. Extract the project ZIP and double-click **Open Voisin.cmd**. The first launch installs dependencies, builds the tray app and adds Voisin to Start. | Click the purple arrows near the clock. The icon may be under **Show hidden icons**. |
+| macOS 13 or later | Extract **Voisin-macOS.zip**, move **Voisin.app** to **Applications** and open it. The download includes the runtime for Intel and Apple Silicon. | Click the arrows in the menu bar. On your home network, select **Trust this home network…** to enable sharing. |
+| Phone or another computer | Join the same network and open the host’s invitation in a browser. | Send, reply and download from the web interface. |
 
-Sur Windows, Voisin surveille le profil de la carte utilisée et ouvre le partage uniquement sur une IPv4 privée dont le profil Windows est **Privé**. Sur un profil public, de domaine ou inconnu, seule la boucle locale reste disponible. Sur macOS, Voisin mémorise uniquement le réseau domestique que tu autorises, identifié par l’interface, l’adresse locale et le routeur (IP et adresse matérielle). Un changement d’adresse peut nécessiter une nouvelle autorisation. Cette reconnaissance dépend des informations fournies par le réseau.
+Both desktop menus can show the QR code, open the web interface, turn sharing on or off, and toggle **Launch at login**. Login launch is off by default. After setup, local transfers work offline. The macOS app is ad-hoc signed and has not been notarized by Apple.
 
-Le serveur vérifie périodiquement l’état réseau. Quand il détecte la perte d’autorisation, il ferme le port LAN, interrompt les transferts réseau, invalide les associations distantes et renouvelle le code. Une sonde silencieuse perd son autorisation au bout de 6,5 secondes. Voisin laisse les règles du pare-feu et les profils du système sous ton contrôle. En cas de changement de carte, désactiver puis réactiver Voisin pour sélectionner la nouvelle interface.
+## Network access
 
-Les fichiers circulent en HTTP sur le réseau autorisé. Chaque appareil associé peut voir et télécharger **tous** les échanges. Une association expire après 24 heures ou au redémarrage du serveur. L’adresse de gestion et le QR code sont réservés à l’hôte. L’accès LAN est limité au sous-réseau IPv4 de l’interface sélectionnée.
+- **Windows:** Voisin opens its LAN port on the selected private IPv4 address when Windows marks the network **Private**. On a Public, Domain or unknown profile, only the host can open the interface.
+- **macOS:** Voisin remembers the home network you explicitly trust, using the interface, local address and router IP and hardware address. An address change may require approval again. **Forget trusted network** revokes that approval.
+- **Pairing:** Every paired device can see and download **all exchanges**. Files travel over plain HTTP, so use a trusted network. Sessions expire after 24 hours or a server restart. Only the host sees the QR code and management controls.
+- **Network changes:** When the monitor detects loss of trust, Voisin closes the LAN listener, interrupts remote transfers, revokes remote sessions and rotates the pairing code. A silent probe loses authorization after 6.5 seconds. After switching network adapters, turn sharing off and on to select the new interface.
 
-## Stockage et développement
+## Storage
 
-Les fichiers restent dans **Downloads/Voisin** sur l’hôte. Chaque dépôt possède un sous-dossier distinct contenant le fichier dans **contenu** et ses informations dans **info.json**. Pour retirer un partage, arrêter le serveur, supprimer son sous-dossier et relancer Voisin. Les dossiers temporaires **.part-** d’un arrêt brutal peuvent être effacés lorsque le serveur est arrêté.
+Files are stored under `~/Downloads/Voisin` on the host. Each upload has its own directory, with the original file under `contenu/` and its metadata in `info.json`. To remove an exchange file, stop sharing, delete that file’s upload directory and restart. Interrupted shutdowns can leave temporary `.part-` directories that can be removed while the server is stopped.
 
-Depuis le dossier du projet, **npm ci** installe les dépendances, **npm start** lance le serveur au premier plan et **npm test** vérifie les transferts en boucle locale. Sur macOS, les tests utilisent aussi l’alias de boucle locale 127.0.0.2 (la CI configure cet alias). Les menus natifs utilisent le port TCP 47831. Le serveur en ligne de commande accepte les variables suivantes.
+## Development
 
-| Variable | Rôle |
+From the repository root, run `npm ci`, then `npm start` to launch the foreground server. Open the loopback address printed in the terminal. Run `npm test` for transfer, session and network-isolation checks. The tests use two loopback addresses. On macOS, the CI workflow adds the second one with `sudo ifconfig lo0 alias 127.0.0.2`.
+
+The desktop menus use TCP port 47831. The command-line server also accepts these environment variables.
+
+| Variable | Purpose |
 | --- | --- |
-| VOISIN_IP | Adresse IPv4 privée de la carte à utiliser |
-| VOISIN_PORT | Port TCP du serveur |
-| VOISIN_DIR | Dossier de stockage dédié |
+| `VOISIN_IP` | Select a private IPv4 address on the host. |
+| `VOISIN_PORT` | Choose the TCP port. |
+| `VOISIN_DIR` | Choose a dedicated upload directory. |
+
+To rebuild the Mac app from source on macOS, install Node.js and the Apple developer tools, then run `npm ci` and `bash macos/build.sh`.
