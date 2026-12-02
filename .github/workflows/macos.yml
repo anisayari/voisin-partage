@@ -1,0 +1,19 @@
+name: Application macOS
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  construire:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: bash macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Voisin-macOS
+          path: dist/Voisin-macOS.zip

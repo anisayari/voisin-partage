@@ -14,7 +14,10 @@ async function pair(url, code = '') {
 
 test('association, transferts binaires, doublons et persistance', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-test-'));
-  let app = await start({ directory, port: 0 });
+  const isolated = { directory, port: 0,
+    selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
+    monitor: report => { report(['127.0.0.2'], 'Test local'); return () => {}; } };
+  let app = await start(isolated);
   t.after(async () => { await app.close(); await fs.rm(directory, { recursive: true, force: true }); });
   const pc = app.pcUrl;
   assert.equal((await fetch(pc + '/api/state')).status, 401);
@@ -53,7 +56,7 @@ test('association, transferts binaires, doublons et persistance', async t => {
   assert.equal(empty.status, 200);
   assert.equal((await empty.arrayBuffer()).byteLength, 0);
   await app.close();
-  app = await start({ directory, port: 0 });
+  app = await start(isolated);
   assert.equal((await fetch(app.pcUrl + '/api/state', { headers: host })).status, 401);
   const restored = await (await fetch(app.pcUrl + '/api/state', { headers: { cookie: await pair(app.pcUrl) } })).json();
   assert.deepEqual(new Set(restored.files.map(file => file.id)), new Set([a.id, b.id]));

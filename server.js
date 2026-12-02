@@ -9,6 +9,10 @@ import * as fs from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
+import { Transform } from 'node:stream';
+import { archive } from './archive.js';
+import { watchNetwork } from './network.js';
+import { trustMac } from './mac-network.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -55,12 +59,15 @@ function safeFilename(encoded) {
 
 export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   directory = process.env.VOISIN_DIR || path.join(os.homedir(), 'Downloads', 'Voisin'),
-  address = process.env.VOISIN_IP } = {}) {
-  const lan = await localInterface(address);
-  const code = String(randomInt(100000000)).padStart(8, '0');
+  address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork } = {}) {
+  const lan = await selectInterface(address);
+  const newCode = () => String(randomInt(100000000)).padStart(8, '0');
+  let code = newCode();
   const sessions = new Map();
   const failures = new Map();
   const files = new Map();
+  const uploads = new Map();
+  const downloads = new Map();
   await fs.mkdir(directory, { recursive: true });
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
     if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
@@ -72,11 +79,14 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   }
   let lanUrl;
   let qr;
+  let allowedUntil = 0;
+  let networkMessage = 'Vérification du réseau privé…';
   async function handle(req, res) {
     const onPC = req.socket.localAddress === '127.0.0.1';
     const host = req.socket.localAddress + ':' + req.socket.localPort;
-    if (req.headers.host !== host || (!onPC && (ipNumber(req.socket.remoteAddress) & ipNumber(lan.netmask))
-        !== (ipNumber(lan.address) & ipNumber(lan.netmask)))) throw fail(403, 'Adresse refusée.');
+    if (req.headers.host !== host || (!onPC && (Date.now() >= allowedUntil ||
+        (ipNumber(req.socket.remoteAddress) & ipNumber(lan.netmask)) !== (ipNumber(lan.address) & ipNumber(lan.netmask)))))
+      throw fail(403, 'Partage réseau suspendu.');
     const route = req.url;
     const post = req.method === 'POST';
     const get = req.method === 'GET';
@@ -104,20 +114,32 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         failures.delete(peer);
       }
       const token = randomBytes(32).toString('hex');
-      for (const [key, expires] of sessions) if (expires <= Date.now()) sessions.delete(key);
-      sessions.set(token, Date.now() + 86400000);
-      res.setHeader('Set-Cookie', 'voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400');
+      for (const [key, session] of sessions) if (session.expires <= Date.now()) sessions.delete(key);
+      const saved = /(?:^|;\s*)voisinDevice=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+      const device = onPC ? 'pc' : (uuid.test(saved || '') ? saved : randomUUID());
+      sessions.set(token, { expires: Date.now() + 86400000, device });
+      res.setHeader('Set-Cookie', ['voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400',
+        'voisinDevice=' + device + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000']);
       return json({ ok: true });
     }
     const token = /(?:^|;\s*)voisin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
-    if (!(sessions.get(token) > Date.now())) throw fail(401, 'Associe cet appareil au PC.');
+    const session = sessions.get(token);
+    if (!(session?.expires > Date.now())) throw fail(401, 'Associe cet appareil au PC.');
+    const { device } = session;
+    if (post && ['/api/network/trust', '/api/network/forget'].includes(route)) {
+      if (!onPC || process.platform !== 'darwin') throw fail(403, 'Commande réservée au Mac hôte.');
+      await trustMac(route.endsWith('/trust'));
+      return json({ ok: true });
+    }
     if (post && route === '/api/stop') {
       if (!onPC) throw fail(403, 'Commande réservée au PC.');
-      res.once('finish', () => { for (const server of servers) server.close(); });
+      res.once('finish', () => { close(); });
       return json({ ok: true });
     }
     if (get && route === '/api/state') {
-      return json({ onPC, invitation: onPC ? { code, url: lanUrl, qr } : null,
+      return json({ onPC, device, networkMessage, invitation: onPC && lanUrl ? { code, url: lanUrl, qr } : null,
+        uploads: [...uploads.values()].filter(item => item.device !== device).map(({ name, size, writer }) =>
+          ({ name, size, loaded: writer.bytesWritten })),
         files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date)) });
     }
     if (post && route === '/api/files') {
@@ -125,35 +147,65 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       if (!Number.isSafeInteger(size) || size < 0) throw fail(411, 'Taille du fichier requise.');
       const name = safeFilename(req.headers['x-voisin-name']);
       const id = randomUUID();
+      const exchange = req.headers['x-voisin-exchange'] || id;
+      if (!uuid.test(exchange)) throw fail(400, 'Identifiant d’échange invalide.');
       const temp = path.join(directory, '.part-' + id);
       const content = path.join(temp, 'contenu');
       await fs.mkdir(content, { recursive: true });
       try {
         const target = path.join(content, name);
-        await pipeline(req, createWriteStream(target, { flags: 'wx' }));
+        const writer = createWriteStream(target, { flags: 'wx' });
+        uploads.set(id, { device, name, size, writer });
+        await pipeline(req, writer);
         if ((await fs.stat(target)).size !== size) throw fail(400, 'Transfert incomplet.');
-        const meta = { id, name, size, date: new Date().toISOString(), source: onPC ? 'PC' : 'Appareil associé' };
+        const meta = { id, name, size, exchange, device, date: new Date().toISOString(), source: onPC ? 'PC' : 'Appareil associé' };
         await fs.writeFile(path.join(temp, 'info.json'), JSON.stringify(meta));
         await fs.rename(temp, path.join(directory, id));
         files.set(id, meta);
         return json(meta);
       } finally {
+        uploads.delete(id);
         await fs.rm(temp, { recursive: true, force: true });
       }
     }
-    if (get && route.startsWith('/f/')) {
-      const file = files.get(route.slice(3));
-      if (!file) throw fail(404, 'Fichier introuvable.');
-      const target = path.join(directory, file.id, 'contenu', file.name);
-      const stat = await fs.stat(target);
-      res.setHeader('Content-Length', stat.size);
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(file.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
-      return pipeline(createReadStream(target), res);
+    if (get && route.startsWith('/api/download/')) {
+      const job = downloads.get(route.slice(14));
+      if (!job || job.owner !== token) throw fail(404, 'Téléchargement inconnu.');
+      return json({ loaded: job.loaded, total: job.total, state: job.state });
+    }
+    if (get && (route.startsWith('/f/') || route.startsWith('/zip/'))) {
+      const url = new URL(route, 'http://' + host);
+      const [, type, key] = url.pathname.split('/');
+      const jobId = url.searchParams.get('job');
+      if (jobId && (!uuid.test(jobId) || downloads.has(jobId))) throw fail(400, 'Téléchargement invalide.');
+      let stream, size, name;
+      if (type === 'f') {
+        const file = files.get(key);
+        if (!file) throw fail(404, 'Fichier introuvable.');
+        const target = path.join(directory, file.id, 'contenu', file.name);
+        size = (await fs.stat(target)).size;
+        stream = createReadStream(target);
+        name = file.name;
+      } else {
+        const selected = [...files.values()].filter(f => key === 'all' || (f.exchange || f.id) === key);
+        if (!selected.length) throw fail(404, 'Aucun fichier à télécharger.');
+        ({ stream, size } = archive(selected, directory));
+        name = key === 'all' ? 'Voisin-fichiers.zip' : 'Voisin-echange.zip';
+      }
+      const job = { owner: token, loaded: 0, total: size, state: 'active' };
+      if (jobId) downloads.set(jobId, job);
+      res.setHeader('Content-Length', size);
+      res.setHeader('Content-Type', type === 'zip' ? 'application/zip' : 'application/octet-stream');
+      res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
+      const meter = new Transform({ transform(chunk, enc, done) { job.loaded += chunk.length; done(null, chunk); } });
+      try { await pipeline(stream, meter, res); job.state = 'done'; }
+      catch (error) { job.state = 'error'; throw error; }
+      finally { if (jobId) setTimeout(() => downloads.delete(jobId), 120000).unref(); }
+      return;
     }
     throw fail(404, 'Adresse inconnue.');
   }
-  const servers = [];
+  const servers = new Set();
   async function bind(ip) {
     const server = http.createServer({ requestTimeout: 0, headersTimeout: 15000 }, (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -169,22 +221,54 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     });
     server.setTimeout(120000);
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, ip, resolve));
-    servers.push(server);
+    servers.add(server);
     port = server.address().port;
+    return server;
   }
-  const close = () => Promise.all(servers.map(server => new Promise(resolve => {
+  const shutdown = server => new Promise(resolve => {
+    servers.delete(server);
     server.close(resolve);
     server.closeAllConnections();
-  })));
+  });
   await bind('127.0.0.1');
-  try {
-    if (lan) {
-      lanUrl = 'http://' + lan.address + ':' + port;
-      qr = await QRCode.toDataURL(lanUrl + '/#' + code, { width: 200, margin: 4 });
-      await bind(lan.address);
+  let listener, closing = false, change = Promise.resolve();
+  const reconcile = () => {
+    change = change.then(async () => {
+      if (closing || Date.now() >= allowedUntil) {
+        lanUrl = undefined;
+        if (listener) {
+          await shutdown(listener); listener = undefined;
+          code = newCode();
+          for (const [key, session] of sessions) if (session.device !== 'pc') sessions.delete(key);
+        }
+      } else if (!listener) {
+        listener = await bind(lan.address);
+        const url = 'http://' + lan.address + ':' + port;
+        qr = await QRCode.toDataURL(url + '/#' + code, { width: 200, margin: 4 });
+        lanUrl = url;
+      }
+    }).catch(() => { networkMessage = 'Interface réseau indisponible. Relance le partage.'; });
+  };
+  const stopMonitor = monitor((ips, message) => {
+    if (closing) return;
+    allowedUntil = lan && Array.isArray(ips) && ips.includes(lan.address) ? Date.now() + 6500 : 0;
+    networkMessage = message;
+    reconcile();
+  });
+  const watchdog = setInterval(() => {
+    if (listener && Date.now() >= allowedUntil) {
+      reconcile();
     }
-  } catch (error) { await close(); throw error; }
-  return { pcUrl: 'http://127.0.0.1:' + port, lanUrl, close };
+  }, 400);
+  const close = async () => {
+    closing = true;
+    stopMonitor();
+    clearInterval(watchdog);
+    await change;
+    await Promise.all([...servers].map(shutdown));
+  };
+  await change;
+  return { pcUrl: 'http://127.0.0.1:' + port, get lanUrl() { return lanUrl; }, close };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
