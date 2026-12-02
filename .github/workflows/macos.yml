@@ -11,6 +11,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
+      - run: sudo ifconfig lo0 alias 127.0.0.2
       - run: npm test
       - run: bash macos/build.sh
       - uses: actions/upload-artifact@v4
