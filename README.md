@@ -24,9 +24,9 @@ Discovery uses signed UDP multicast announcements to 239.255.47.83 on port 47831
 1. **Pair.** Open **Show QR code** on the host. Scan it on the other device, or open the displayed address and enter the eight-digit code.
 2. **Send.** Drag one or more files onto the dashed **Drag & drop files here** area. When it turns green and shows **Drop to send**, release the files. You can also select **Choose files**. A batch starts one exchange. Either device can send first.
 3. **Reply.** On the receiving device, select the curved reply arrow beside the exchange to add files. Keep the page open to see incoming files and transfer progress.
-4. **Save.** Use the download arrow beside a file to save it directly. The archive icon beside an exchange downloads its ZIP. The archive icon in the header downloads every exchange. Duplicate names get numbered inside the archive.
+4. **Save.** Use the download arrow beside a file to save it directly. Exchanges with two or more files also have an archive icon for their ZIP. When at least two files are shared, the archive icon in the header downloads them all. Duplicate names get numbered inside the archive.
 
-5. **Clean up.** After verifying your saved files, use the trash icon in the exchange or dashboard header to remove downloaded files. It removes the shared copies that reached this browser during its pairing session, including ZIP contents. The host can also remove any file using its trash icon. Removing the last file clears the exchange on all devices.
+5. **Clean up.** Clicking a trash icon immediately removes the shared copies from Voisin for everyone. Files already saved on your devices stay there. The host can remove any shared file. Paired browsers can remove the files they downloaded during their session, including ZIP contents. Removing the last file clears the exchange.
 
 <img src="docs/media/mobile-exchange.png" width="300" alt="Mobile exchange with inline reply, download, ZIP and cleanup icons beside the files">
 

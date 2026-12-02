@@ -71,8 +71,6 @@ function configureCleanup(button, files) {
   button.onclick = () => removeFiles(downloaded);
 }
 async function removeFiles(files) {
-  const subject = files.length === 1 ? '“' + files[0].name + '”' : countText(files.length);
-  if (!confirm('Remove ' + subject + ' from Voisin for everyone? Copies saved on your devices are kept.')) return;
   let removed = 0;
   try {
     for (const file of files) {
@@ -100,13 +98,14 @@ function renderThreads() {
     const actions = element('div', '', 'exchange-tools');
     const reply = iconAction('button', 'reply', 'Reply with files to ' + first.name);
     reply.onclick = () => choose(id);
-    const zip = iconAction('a', 'archive', 'Download exchange as ZIP: ' + first.name);
-    zip.href = '/zip/' + id;
-    zip.download = '';
     if (single) actions.append(downloadAction(first));
-    actions.append(reply, zip);
+    actions.append(reply);
     if (single && (pc || first.downloaded)) actions.append(removeAction([first], 'Remove ' + first.name));
     if (!single) {
+      const zip = iconAction('a', 'archive', 'Download exchange as ZIP: ' + first.name);
+      zip.href = '/zip/' + id;
+      zip.download = '';
+      actions.append(zip);
       const downloaded = files.filter(file => file.downloaded);
       if (downloaded.length) actions.append(removeAction(downloaded, 'Remove downloaded files in this exchange (' + downloaded.length + ')'));
     }
@@ -136,9 +135,9 @@ function renderThreads() {
   updateArrival();
   $('count').textContent = groups.size;
   $('empty').hidden = groups.size > 0;
-  $('download-all').setAttribute('aria-disabled', String(!groups.size));
-  $('download-all').tabIndex = groups.size ? 0 : -1;
-  configureCleanup($('clean-all'), [...groups.values()].flat());
+  const allFiles = [...groups.values()].flat();
+  $('download-all').hidden = allFiles.length < 2;
+  configureCleanup($('clean-all'), allFiles);
 }
 function markRead(id) {
   for (const file of groups.get(id) || []) read.add(file.id);
