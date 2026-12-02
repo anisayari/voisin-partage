@@ -9,6 +9,46 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
+test('removes delivered shared copies, including ZIP contents, and protects downloads in progress', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-cleanup-'));
+  const options = { directory, port: 0,
+    selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
+    monitor: report => { report(['127.0.0.2'], 'Private'); return () => {}; } };
+  let app = await start(options);
+  t.after(async () => { await app.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  const host = { cookie: await pair(app.pcUrl), 'X-Voisin': '1' };
+  const state = async (url, headers) => (await fetch(url + '/api/state', { headers })).json();
+  const guest = { cookie: await pair(app.lanUrl, (await state(app.pcUrl, host)).invitation.code), 'X-Voisin': '1' };
+  async function upload(name, body, exchange) {
+    const headers = { ...host, 'X-Voisin-Name': name };
+    if (exchange) headers['X-Voisin-Exchange'] = exchange;
+    return (await fetch(app.pcUrl + '/api/files', { method: 'POST', headers, body })).json();
+  }
+  const remove = (url, id, headers) => fetch(url + '/api/remove/' + id, { method: 'POST', headers });
+  const a = await upload('one.txt', 'one');
+  const b = await upload('two.txt', 'two', a.exchange);
+  const c = await upload('large.bin', Buffer.alloc(24 * 1024 * 1024));
+  assert.equal((await remove(app.lanUrl, a.id, { 'X-Voisin': '1' })).status, 401);
+  assert.equal((await remove(app.lanUrl, a.id, guest)).status, 403);
+  assert.equal((await remove(app.pcUrl, a.id, { cookie: host.cookie })).status, 403);
+  const stalled = await new Promise((resolve, reject) =>
+    http.get(app.lanUrl + '/f/' + c.id, { headers: guest }, resolve).once('error', reject));
+  try { assert.equal((await remove(app.pcUrl, c.id, host)).status, 409); }
+  finally { stalled.destroy(); }
+  const zip = await fetch(app.lanUrl + '/zip/' + a.exchange, { headers: guest });
+  assert.equal(zip.status, 200);
+  await zip.arrayBuffer();
+  assert.deepEqual(new Set((await state(app.lanUrl, guest)).files.filter(f => f.downloaded).map(f => f.id)), new Set([a.id, b.id]));
+  const later = await upload('later.txt', 'later', a.exchange);
+  assert.equal((await remove(app.lanUrl, later.id, guest)).status, 403);
+  for (const id of [a.id, b.id, a.id]) assert.equal((await remove(app.lanUrl, id, guest)).status, 200);
+  assert.equal((await fetch(app.pcUrl + '/f/' + a.id, { headers: host })).status, 404);
+  assert.equal((await remove(app.pcUrl, c.id, host)).status, 200);
+  assert.deepEqual(await fs.readdir(directory), [later.id]);
+  await app.close(); app = await start(options);
+  assert.deepEqual((await state(app.pcUrl, { cookie: await pair(app.pcUrl) })).files.map(f => f.id), [later.id]);
+});
+
 async function pair(url, code = '') {
   const res = await fetch(url + '/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': code } });
   assert.equal(res.status, 200);

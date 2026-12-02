@@ -43,7 +43,7 @@ function openThread(id) {
 }
 function renderDialog() {
   const files = groups.get(currentThread);
-  if (!files) return;
+  if (!files) { if ($('exchange').open) $('exchange').close(); return; }
   let changed = false;
   const rows = files.map(file => {
     if (!read.has(file.id)) { read.add(file.id); changed = true; }
@@ -53,12 +53,39 @@ function renderDialog() {
     link.download = file.name;
     link.setAttribute('aria-label', 'Download ' + file.name);
     row.append(details(file.name, source(file) + ' · ' + sizeText(file.size)), link);
+    if (pc || file.downloaded) {
+      const remove = element('button', 'Remove', 'remove');
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.onclick = () => removeFiles([file]);
+      row.append(remove);
+    }
     return row;
   });
   if (changed) { try { localStorage.setItem('voisin-read', JSON.stringify([...read])); } catch {} }
   $('files').replaceChildren(...rows);
   $('thread-summary').textContent = countText(files.length) + ' · ' + sizeText(files.reduce((n, f) => n + f.size, 0));
   $('thread-download').href = '/zip/' + currentThread;
+  configureCleanup($('clean-exchange'), files);
+}
+function configureCleanup(button, files) {
+  const downloaded = files.filter(file => file.downloaded);
+  button.hidden = !downloaded.length;
+  button.textContent = 'Remove downloaded (' + downloaded.length + ')';
+  button.onclick = () => removeFiles(downloaded);
+}
+async function removeFiles(files) {
+  const subject = files.length === 1 ? '“' + files[0].name + '”' : countText(files.length);
+  if (!confirm('Remove ' + subject + ' from Voisin for everyone? Copies saved on your devices are kept.')) return;
+  let removed = 0;
+  try {
+    for (const file of files) {
+      const res = await fetch('/api/remove/' + file.id, { method: 'POST', headers: { 'X-Voisin': '1' } });
+      if (!res.ok) throw new Error((await res.json()).error);
+      removed++;
+    }
+  } catch (error) { alert(error.message); }
+  if (removed) notice(countText(removed) + ' removed from Voisin.');
+  await refresh().catch(error => notice(error.message));
 }
 function renderThreads() {
   const rows = [];
@@ -86,6 +113,7 @@ function renderThreads() {
   $('empty').hidden = groups.size > 0;
   $('download-all').setAttribute('aria-disabled', String(!groups.size));
   $('download-all').tabIndex = groups.size ? 0 : -1;
+  configureCleanup($('clean-all'), [...groups.values()].flat());
 }
 function syncActivity() {
   const children = ['outgoing', 'incoming', 'downloads', 'errors'].map($);

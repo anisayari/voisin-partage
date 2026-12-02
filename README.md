@@ -15,6 +15,8 @@ Share files between a computer and a phone on the same local network. Run Voisin
 3. **Reply.** On the receiving device, select **Open exchange**, then **Reply with files**. Keep the page open to see incoming files and transfer progress.
 4. **Save.** Select **Download** beside a file or **Download all** inside the exchange to save a ZIP. **Download all** on the dashboard includes every exchange. Duplicate names get numbered inside the archive.
 
+5. **Clean up.** After verifying your saved files, select **Remove downloaded** in the exchange or on the dashboard. It removes the shared copies that reached this browser during its pairing session, including ZIP contents. The host can also use **Remove** next to any file. Removing the last file clears the exchange on all devices.
+
 <img src="docs/media/mobile-exchange.png" width="300" alt="Mobile exchange with files from both devices, reply and download buttons, and a completed upload">
 
 The walkthrough uses two isolated browser sessions and sample files. The pairing code shown in the images has expired.
@@ -38,7 +40,7 @@ Both desktop menus can show the QR code, open the web interface, turn sharing on
 
 ## Storage
 
-Files are stored under `~/Downloads/Voisin` on the host. Each upload has its own directory, with the original file under `contenu/` and its metadata in `info.json`. To remove an exchange file, stop sharing, delete that file’s upload directory and restart. Interrupted shutdowns can leave temporary `.part-` directories that can be removed while the server is stopped.
+Files are stored under `~/Downloads/Voisin` on the host. Each upload has its own directory, with the original file under `contenu/` and its metadata in `info.json`. Interrupted shutdowns can leave temporary `.part-` directories that can be removed while the server is stopped.
 
 ## Development
 

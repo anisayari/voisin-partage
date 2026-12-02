@@ -68,6 +68,8 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   const files = new Map();
   const uploads = new Map();
   const downloads = new Map();
+  const activeDownloads = new Set();
+  const removing = new Set();
   await fs.mkdir(directory, { recursive: true });
   for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
     if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
@@ -117,7 +119,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       for (const [key, session] of sessions) if (session.expires <= Date.now()) sessions.delete(key);
       const saved = /(?:^|;\s*)voisinDevice=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
       const device = onPC ? 'pc' : (uuid.test(saved || '') ? saved : randomUUID());
-      sessions.set(token, { expires: Date.now() + 86400000, device });
+      sessions.set(token, { expires: Date.now() + 86400000, device, delivered: new Set() });
       res.setHeader('Set-Cookie', ['voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400',
         'voisinDevice=' + device + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000']);
       return json({ ok: true });
@@ -140,7 +142,31 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       return json({ onPC, device, networkMessage, invitation: onPC && lanUrl ? { code, url: lanUrl, qr } : null,
         uploads: [...uploads.values()].filter(item => item.device !== device).map(({ name, size, writer }) =>
           ({ name, size, loaded: writer.bytesWritten })),
-        files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date)) });
+        files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date))
+          .map(file => ({ ...file, downloaded: session.delivered.has(file.id) })) });
+    }
+    if (post && route.startsWith('/api/remove/')) {
+      const id = route.slice('/api/remove/'.length);
+      if (!uuid.test(id)) throw fail(400, 'Invalid file ID.');
+      const file = files.get(id);
+      if (!file) return json({ removed: id });
+      if (!onPC && !session.delivered.has(id)) throw fail(403, 'Download this file before removing it.');
+      if (removing.has(id) || [...activeDownloads].some(ids => ids.has(id)))
+        throw fail(409, 'This file is in use. Try again when the transfer finishes.');
+      const folder = path.join(directory, file.id);
+      const content = path.join(folder, 'contenu');
+      removing.add(id);
+      try {
+        await fs.rm(path.join(content, file.name), { force: true });
+        files.delete(id);
+        for (const other of sessions.values()) other.delivered.delete(id);
+        await fs.rm(path.join(folder, 'info.json'), { force: true });
+        for (const dir of [content, folder]) {
+          try { await fs.rmdir(dir); }
+          catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error; }
+        }
+        return json({ removed: id });
+      } finally { removing.delete(id); }
     }
     if (post && route === '/api/files') {
       const size = Number(req.headers['content-length']);
@@ -178,29 +204,41 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       const [, type, key] = url.pathname.split('/');
       const jobId = url.searchParams.get('job');
       if (jobId && (!uuid.test(jobId) || downloads.has(jobId))) throw fail(400, 'Invalid download.');
-      let stream, size, name;
-      if (type === 'f') {
-        const file = files.get(key);
-        if (!file) throw fail(404, 'File not found.');
-        const target = path.join(directory, file.id, 'contenu', file.name);
-        size = (await fs.stat(target)).size;
-        stream = createReadStream(target);
-        name = file.name;
-      } else {
-        const selected = [...files.values()].filter(f => key === 'all' || (f.exchange || f.id) === key);
-        if (!selected.length) throw fail(404, 'There are no files to download.');
-        ({ stream, size } = archive(selected, directory));
-        name = key === 'all' ? 'Voisin-files.zip' : 'Voisin-exchange.zip';
-      }
-      const job = { owner: token, loaded: 0, total: size, state: 'active' };
+      const single = type === 'f';
+      const selected = single ? [files.get(key)].filter(Boolean)
+        : [...files.values()].filter(f => key === 'all' || (f.exchange || f.id) === key);
+      if (!selected.length) throw fail(404, single ? 'File not found.' : 'There are no files to download.');
+      const ids = new Set(selected.map(file => file.id));
+      if (selected.some(file => removing.has(file.id))) throw fail(409, 'A selected file is being removed.');
+      activeDownloads.add(ids);
+      const job = { owner: token, loaded: 0, total: 0, state: 'active' };
       if (jobId) downloads.set(jobId, job);
-      res.setHeader('Content-Length', size);
-      res.setHeader('Content-Type', type === 'zip' ? 'application/zip' : 'application/octet-stream');
-      res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
-      const meter = new Transform({ transform(chunk, enc, done) { job.loaded += chunk.length; done(null, chunk); } });
-      try { await pipeline(stream, meter, res); job.state = 'done'; }
+      try {
+        let stream, name;
+        if (single) {
+          const file = selected[0];
+          const target = path.join(directory, file.id, 'contenu', file.name);
+          job.total = (await fs.stat(target)).size;
+          stream = createReadStream(target);
+          name = file.name;
+        } else {
+          ({ stream, size: job.total } = archive(selected, directory));
+          name = key === 'all' ? 'Voisin-files.zip' : 'Voisin-exchange.zip';
+        }
+        res.setHeader('Content-Length', job.total);
+        res.setHeader('Content-Type', single ? 'application/octet-stream' : 'application/zip');
+        res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
+        const meter = new Transform({ transform(chunk, enc, done) { job.loaded += chunk.length; done(null, chunk); } });
+        await pipeline(stream, meter, res);
+        if (job.loaded !== job.total) throw fail(500, 'Incomplete download.');
+        for (const id of ids) session.delivered.add(id);
+        job.state = 'done';
+      }
       catch (error) { job.state = 'error'; throw error; }
-      finally { if (jobId) setTimeout(() => downloads.delete(jobId), 120000).unref(); }
+      finally {
+        activeDownloads.delete(ids);
+        if (jobId) setTimeout(() => downloads.delete(jobId), 120000).unref();
+      }
       return;
     }
     throw fail(404, 'Unknown address.');
