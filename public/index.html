@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#183830">
+  <title>Voisin · Partage local</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div class="bar"><span class="brand"><i aria-hidden="true"></i>voisin</span><span id="connection">Partage local</span></div></header>
+  <main>
+    <div id="notice" role="status"></div>
+    <section id="pairing" hidden class="card pairing">
+      <h1>Rejoindre le PC</h1>
+      <p>Saisis le code à huit chiffres affiché dans Voisin sur ton ordinateur.</p>
+      <form><label for="pin">Code d’association</label><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required><button>Se connecter</button></form>
+    </section>
+    <div id="room" hidden>
+      <h1>Espace de partage<span>.</span></h1>
+      <div class="columns">
+        <section class="card drop" id="drop">
+          <div class="upload-mark" aria-hidden="true">↑</div>
+          <h2>Déposer des fichiers</h2>
+          <p>Glisse tes fichiers ici ou choisis-les sur ton appareil.</p>
+          <button id="choose">Choisir des fichiers</button>
+          <input type="file" id="picker" multiple hidden>
+          <div id="transfer" hidden><label for="progress" id="current"></label><progress id="progress" max="100" value="0"></progress></div>
+          <ul id="errors" aria-live="polite"></ul>
+        </section>
+        <aside id="invite" hidden class="card invite">
+          <h2>Associer un appareil</h2>
+          <p>Sur le même Wi-Fi, scanne ce QR code ou ouvre l’adresse et saisis le code.</p>
+          <div class="ticket"><img id="qr" alt="QR code d’association" width="120" height="120"><div><small>Code d’association</small><strong id="digits"></strong></div></div>
+          <code id="address"></code>
+        </aside>
+      </div>
+      <section class="library">
+        <div class="section-title"><h2>Fichiers partagés</h2><span id="count">0</span></div>
+        <p id="empty">Les fichiers déposés depuis tes appareils apparaîtront ici.</p>
+        <ul id="files"></ul>
+      </section>
+      <button id="stop" hidden>Arrêter le partage</button>
+    </div>
+    <noscript>Active JavaScript pour ouvrir Voisin.</noscript>
+  </main>
+</body>
+</html>
