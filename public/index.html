@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f6f5f9"><title>Voisin · Local file sharing</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
 <body><svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs><symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 17-8-6 18-3-7-8-3Zm8 3 9-11"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l2 3h9v12H3Z"/></symbol><symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6Zm-4 9 3 3 5-6"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><path d="m3 14 3-9h12l3 9v5H3Zm0 0h6l1 2h4l1-2h6"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3v3h-6z"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a8 8 0 1 0 10 0"/></symbol></defs></svg>
-<header><div class="bar"><span class="brand"><i><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></i>voisin</span><span class="bar-rule"></span><span class="brand-sub">Local file sharing</span><span id="connection">Connecting…</span></div></header>
+<header><div class="bar"><span class="brand"><i><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></i>voisin</span><span class="bar-rule"></span><span class="brand-sub">Local file sharing</span><button id="peer-menu" hidden aria-haspopup="dialog">Pair devices <span id="peer-count">0</span></button><span id="connection">Connecting…</span></div></header>
 <main><div id="notice" role="status"></div>
 <section id="pairing" hidden class="card pairing"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h1>Join a host</h1><p>Enter the eight-digit code shown on the host computer.</p><form><label for="pin">Pairing code</label><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required><button>Connect <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></form></section>
 <div id="room" hidden>
@@ -18,4 +18,17 @@
 <div id="empty"><div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg></div><strong>No exchanges yet</strong><p>Files you send and receive will appear here.</p></div><ul id="threads"></ul></section>
 <button id="stop" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg> Stop sharing</button></div><noscript>Enable JavaScript to open Voisin.</noscript></main>
 <dialog id="exchange"><div class="dialog-top"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div><button id="close" class="icon-button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div><h2>File exchange</h2><p id="thread-summary"></p><ul id="files"></ul><div class="actions"><button id="reply"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> Reply with files</button><a id="thread-download" class="secondary" download><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg> Download all</a></div><button id="clean-exchange" class="remove" hidden></button><div id="dialog-activity" role="status"></div></dialog>
+<dialog id="peer-panel" aria-labelledby="peer-title">
+  <div class="dialog-top"><h2 id="peer-title">Pair devices</h2><button id="peer-close" class="icon-button" aria-label="Close pairing"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <div id="local-pin" hidden><span>Your pairing code</span><strong id="local-digits"></strong></div>
+  <p id="peer-status"></p><ul id="peer-list"></ul>
+  <form id="peer-form" hidden>
+    <label for="peer-pin" id="peer-label">Pairing code</label>
+    <input id="peer-pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="8-digit code" required>
+    <label class="favorite-choice"><input id="peer-favorite" type="checkbox"> Save as favorite</label>
+    <small>Pairing lets both computers open each other’s shared files. Favorites stay paired after a restart.</small>
+    <button id="peer-submit">Pair computers</button>
+  </form>
+  <p id="peer-feedback" role="status"></p>
+</dialog>
 </body></html>

@@ -13,10 +13,13 @@ import { Transform } from 'node:stream';
 import { archive } from './archive.js';
 import { watchNetwork } from './network.js';
 import { trustMac } from './mac-network.js';
+import { createPeers } from './peers.js';
+import { discover } from './discovery.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/pairing.js', ['pairing.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
 ]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -59,7 +62,9 @@ function safeFilename(encoded) {
 
 export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   directory = process.env.VOISIN_DIR || path.join(os.homedir(), 'Downloads', 'Voisin'),
-  address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork } = {}) {
+  address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork,
+  pairingDirectory = process.env.VOISIN_CONFIG_DIR || path.join(os.homedir(), '.voisin'),
+  computerName = os.hostname(), discoverPeers = discover } = {}) {
   const lan = await selectInterface(address);
   const newCode = () => String(randomInt(100000000)).padStart(8, '0');
   let code = newCode();
@@ -82,6 +87,24 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   let lanUrl;
   let qr;
   let allowedUntil = 0;
+  let stopDiscovery, discoveryUnavailable = false, retryDiscoveryAt = 0;
+  const allowed = () => Boolean(lanUrl) && Date.now() < allowedUntil;
+  function checkAttempts(ip) {
+    const recent = (failures.get(ip) || []).filter(t => Date.now() - t < 60000);
+    if (recent.length >= 8) throw fail(429, 'Wait one minute before trying again.');
+    return recent;
+  }
+  function checkCode(ip, matches) {
+    const recent = checkAttempts(ip);
+    if (!matches(code)) {
+      failures.set(ip, [...recent, Date.now()]);
+      throw fail(401, 'Incorrect code. Check the code on the host computer.');
+    }
+    failures.delete(ip);
+  }
+  const peers = await createPeers({ folder: pairingDirectory, name: computerName.slice(0, 80), allowed, checkAttempts, checkCode,
+    revoke: key => { for (const [token, session] of sessions) if (session.peer === key) sessions.delete(token); }
+  });
   let networkMessage = 'Checking the network profile…';
   async function handle(req, res) {
     const onPC = req.socket.localAddress === '127.0.0.1';
@@ -103,23 +126,19 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       res.setHeader('Content-Type', type);
       return res.end(await fs.readFile(new URL('./public/' + name, import.meta.url)));
     }
-    if (post && route === '/api/pair') {
-      if (!onPC) {
-        const peer = req.socket.remoteAddress;
-        const now = Date.now();
-        const recent = (failures.get(peer) || []).filter(t => now - t < 60000);
-        if (recent.length >= 8) throw fail(429, 'Wait one minute before trying again.');
-        if (req.headers['x-voisin-code'] !== code) {
-          failures.set(peer, [...recent, now]);
-          throw fail(401, 'Incorrect code. Check the code on the host computer.');
-        }
-        failures.delete(peer);
-      }
+    if (post && !onPC && ['/api/desktop/challenge', '/api/desktop/confirm'].includes(route))
+      return json(await peers.handshake(route.split('/').pop(), req));
+    if (post && (route === '/api/pair' || route === '/api/desktop/join')) {
+      let peer;
+      if (route === '/api/desktop/join') {
+        if (onPC) throw fail(403, 'Open the computer on its network address.');
+        peer = peers.redeem(req.headers['x-voisin-ticket']);
+      } else if (!onPC) checkCode(req.socket.remoteAddress, expected => req.headers['x-voisin-code'] === expected);
       const token = randomBytes(32).toString('hex');
       for (const [key, session] of sessions) if (session.expires <= Date.now()) sessions.delete(key);
       const saved = /(?:^|;\s*)voisinDevice=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
       const device = onPC ? 'pc' : (uuid.test(saved || '') ? saved : randomUUID());
-      sessions.set(token, { expires: Date.now() + 86400000, device, delivered: new Set() });
+      sessions.set(token, { expires: Date.now() + 86400000, device, peer, delivered: new Set() });
       res.setHeader('Set-Cookie', ['voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400',
         'voisinDevice=' + device + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000']);
       return json({ ok: true });
@@ -128,6 +147,12 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     const session = sessions.get(token);
     if (!(session?.expires > Date.now())) throw fail(401, 'Pair this device with the host computer.');
     const { device } = session;
+    if (post && route.startsWith('/api/peers/')) {
+      if (!onPC || device !== 'pc') throw fail(403, 'This action is available only on the host computer.');
+      const match = /^\/api\/peers\/([A-Za-z0-9_-]{59})\/(open|favorite|once|forget)$/.exec(route);
+      if (!match) throw fail(400, 'Unknown pairing action.');
+      return json(await peers.action(match[1], match[2], req.headers['x-voisin-code']));
+    }
     if (post && ['/api/network/trust', '/api/network/forget'].includes(route)) {
       if (!onPC || process.platform !== 'darwin') throw fail(403, 'This action is available only on the host Mac.');
       await trustMac(route.endsWith('/trust'));
@@ -140,6 +165,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     }
     if (get && route === '/api/state') {
       return json({ onPC, device, networkMessage, invitation: onPC && lanUrl ? { code, url: lanUrl, qr } : null,
+        ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
         uploads: [...uploads.values()].filter(item => item.device !== device).map(({ name, size, writer }) =>
           ({ name, size, loaded: writer.bytesWritten })),
         files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date))
@@ -270,11 +296,18 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   });
   await bind('127.0.0.1');
   let listener, closing = false, change = Promise.resolve();
+  function startDiscovery() {
+    discoveryUnavailable = false;
+    stopDiscovery = discoverPeers({ lan, allowed, beacon: () => peers.beacon(port), receive: peers.receive,
+      unavailable: () => { discoveryUnavailable = true; retryDiscoveryAt = Date.now() + 10000; } });
+  }
   const reconcile = () => {
     change = change.then(async () => {
       if (closing || Date.now() >= allowedUntil) {
         lanUrl = undefined;
         if (listener) {
+          stopDiscovery?.(); stopDiscovery = undefined;
+          peers.reset();
           await shutdown(listener); listener = undefined;
           code = newCode();
           for (const [key, session] of sessions) if (session.device !== 'pc') sessions.delete(key);
@@ -284,7 +317,8 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         const url = 'http://' + lan.address + ':' + port;
         qr = await QRCode.toDataURL(url + '/#' + code, { width: 200, margin: 4 });
         lanUrl = url;
-      }
+        startDiscovery();
+      } else if (discoveryUnavailable && Date.now() >= retryDiscoveryAt) startDiscovery();
     }).catch(() => { networkMessage = 'Network interface unavailable. Restart sharing.'; });
   };
   const stopMonitor = monitor((ips, message) => {
@@ -300,9 +334,11 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   }, 400);
   const close = async () => {
     closing = true;
+    allowedUntil = 0;
     stopMonitor();
     clearInterval(watchdog);
     await change;
+    stopDiscovery?.(); peers.reset(); await peers.settled();
     await Promise.all([...servers].map(shutdown));
   };
   await change;

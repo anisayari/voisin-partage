@@ -1,3 +1,4 @@
+import { updatePeers } from './pairing.js';
 const $ = id => document.getElementById(id);
 const pc = location.hostname === '127.0.0.1';
 const notice = text => { $('notice').textContent = text; };
@@ -131,6 +132,7 @@ function meter(label, loaded, total, done = false) {
   return wrap;
 }
 function showPairing() {
+  updatePeers({ onPC: false });
   if ($('exchange').open) $('exchange').close();
   $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Local file sharing';
 }
@@ -147,6 +149,7 @@ async function refresh() {
   if (!res.ok) throw new Error('Sharing is unavailable.');
   const data = await res.json();
   if (id !== refreshId) return;
+  updatePeers(data);
   $('pairing').hidden = true; $('room').hidden = false;
   $('stop').hidden = !data.onPC;
   $('connection').textContent = data.onPC ? 'Host computer' : 'Paired device';
@@ -256,6 +259,7 @@ $('stop').onclick = async () => {
     const res = await fetch('/api/stop', { method: 'POST', headers: { 'X-Voisin': '1' } });
     if (!res.ok) throw new Error();
     ++refreshId; $('room').hidden = true; $('connection').textContent = 'Offline';
+    updatePeers({ onPC: false });
     notice('Sharing stopped. Use the Voisin menu to turn it back on.');
   } catch { notice('Could not stop sharing.'); }
 };
@@ -264,11 +268,18 @@ document.querySelector('form').onsubmit = event => {
 };
 const code = location.hash.slice(1);
 if (code) history.replaceState(null, '', location.pathname);
-try { if (!pc && /^\d{8}$/.test(code)) await pair(code); else await refresh(); }
+try {
+  if (!pc && /^join=[a-f0-9]{64}$/.test(code)) {
+    const response = await fetch('/api/desktop/join', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Ticket': code.slice(5) } });
+    if (!response.ok) throw new Error((await response.json()).error);
+    await refresh();
+  } else if (!pc && /^\d{8}$/.test(code)) await pair(code);
+  else await refresh();
+}
 catch (error) { showPairing(); notice(error.message); }
 async function tick() {
   if (!document.hidden && !$('room').hidden) {
-    try { await refresh(); } catch { $('connection').textContent = 'Connection interrupted'; }
+    try { await refresh(); } catch { $('connection').textContent = 'Connection interrupted'; updatePeers({ onPC: pc, discovery: 'paused' }); }
   }
   setTimeout(tick, 1200);
 }

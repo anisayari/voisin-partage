@@ -4,10 +4,14 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { start } from '../server.js';
+import { start as startServer } from '../server.js';
 import http from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+
+function start(options) {
+  return startServer({ ...options, pairingDirectory: path.join(options.directory, '.test-config'), discoverPeers: () => () => {} });
+}
 
 test('removes delivered shared copies, including ZIP contents, and protects downloads in progress', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-cleanup-'));
@@ -44,7 +48,7 @@ test('removes delivered shared copies, including ZIP contents, and protects down
   for (const id of [a.id, b.id, a.id]) assert.equal((await remove(app.lanUrl, id, guest)).status, 200);
   assert.equal((await fetch(app.pcUrl + '/f/' + a.id, { headers: host })).status, 404);
   assert.equal((await remove(app.pcUrl, c.id, host)).status, 200);
-  assert.deepEqual(await fs.readdir(directory), [later.id]);
+  assert.deepEqual((await fs.readdir(directory)).filter(name => name !== '.test-config'), [later.id]);
   await app.close(); app = await start(options);
   assert.deepEqual((await state(app.pcUrl, { cookie: await pair(app.pcUrl) })).files.map(f => f.id), [later.id]);
 });

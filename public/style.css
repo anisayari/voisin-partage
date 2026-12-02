@@ -12,3 +12,17 @@ dialog{width:min(540px,94vw);max-height:85dvh;color:inherit;padding:24px}dialog:
 
 .remove{background:#fff3f1;color:#823d37;font-size:.81rem;padding:8px 11px}
 #clean-exchange,#clean-all{margin-top:12px}
+
+#peer-menu{margin-left:auto;background:#eee8fa;color:#51368a;gap:7px;white-space:nowrap;padding:7px 11px}
+#peer-menu:not([hidden])+#connection{margin-left:0}
+#peer-count{background:white;border-radius:20px;min-width:1.55em;padding:0 4px;font-variant-numeric:tabular-nums}
+#local-pin{display:flex;align-items:center;justify-content:space-between;background:#f2effa;border-radius:10px;padding:12px 14px;margin:12px 0}
+#local-digits{font:650 1.15rem ui-monospace,monospace}
+#peer-status,#peer-feedback{margin:12px 0;font-size:.9rem}
+#peer-list li{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+.peer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.peer-actions button{padding:7px 10px}
+#peer-form{padding-top:15px;margin-top:8px;border-top:1px solid var(--line)}
+.favorite-choice{display:flex;gap:8px;align-items:center}
+.favorite-choice input{width:17px;height:17px;accent-color:var(--purple)}
+@media(max-width:520px){#peer-list li{align-items:flex-start;flex-direction:column}.peer-actions{justify-content:flex-start}.bar{gap:7px}#peer-menu{font-size:.77rem}#connection{font-size:.72rem;padding:5px 7px}}
