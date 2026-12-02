@@ -7,7 +7,14 @@
 <div id="room" hidden>
 <div class="page-title"><h1>My transfers<span>.</span></h1><p>Send and receive files across your devices.</p></div>
 <div id="arrival" hidden><span role="status" id="arrival-text"></span><button id="arrival-open" class="open">Open exchange</button></div>
-<div class="columns"><section id="drop" class="hero"><div class="hero-content"><h2>Send<br>files</h2><p>Drop files here to start an exchange.</p><button id="choose"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> Choose files</button></div><div class="art" aria-hidden="true"><i></i><i></i><i></i><div class="paper back"></div><div class="paper sheet"><b></b><b></b><b></b></div><div class="folder-face"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div></div></section>
+<div class="columns"><section id="drop" class="hero" aria-label="Send files">
+  <div class="hero-content">
+    <h2><span class="drop-idle">Drag &amp; drop<br>files here</span><span class="drop-ready">Drop to send</span></h2>
+    <p id="drop-hint" role="status">Send one file or several in one exchange.</p>
+    <button id="choose"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> Choose files</button>
+  </div>
+  <div class="art" aria-hidden="true"><i></i><i></i><i></i><div class="paper back"></div><div class="paper sheet"><b></b><b></b><b></b></div><div class="folder-face"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div></div>
+</section>
 <aside class="card device-card"><div class="card-heading"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h2 id="side-title">Pair a device</h2></div>
 <div id="invite" hidden><div class="ticket"><img id="qr" alt="Device pairing QR code" width="116" height="116"><div><small>Pairing code</small><strong id="digits"></strong><p>Scan the QR code with your phone.</p></div></div><code id="address"></code></div>
 <div id="network" hidden><span class="network-state"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> This computer only</span><p id="network-message"></p></div><p id="guest" hidden>You can send files and reply to exchanges from this device.</p></aside></div>

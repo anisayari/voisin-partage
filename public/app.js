@@ -219,13 +219,55 @@ $('reply').onclick = () => choose(currentThread);
 $('close').onclick = () => $('exchange').close();
 $('exchange').onclose = () => { currentThread = undefined; };
 $('picker').onchange = e => { enqueue([...e.target.files], pickerThread); e.target.value = ''; };
-for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
-  $('drop').addEventListener(type, event => {
-    event.preventDefault();
-    $('drop').classList.toggle('drag', type === 'dragenter' || type === 'dragover');
-    if (type === 'drop') enqueue([...event.dataTransfer.files]);
-  });
+const dropZone = $('drop');
+const dropHint = $('drop-hint');
+const idleHint = dropHint.textContent;
+let dragDepth = 0;
+const hasFiles = event => Array.from(event.dataTransfer?.types || []).includes('Files');
+
+function resetDropZone() {
+  dragDepth = 0;
+  dropZone.classList.remove('drag');
+  if (dropHint.textContent !== idleHint) dropHint.textContent = idleHint;
 }
+function showDropTarget(event) {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  dragDepth = Math.max(1, dragDepth);
+  dropZone.classList.add('drag');
+  const count = Array.from(event.dataTransfer.items).filter(item => item.kind === 'file').length;
+  const hint = count ? 'Release to send ' + countText(count) + '.' : 'Release to start the transfer.';
+  if (dropHint.textContent !== hint) dropHint.textContent = hint;
+}
+dropZone.addEventListener('dragenter', event => {
+  if (hasFiles(event)) { dragDepth++; showDropTarget(event); }
+});
+dropZone.addEventListener('dragover', showDropTarget);
+dropZone.addEventListener('dragleave', event => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth && !dropZone.contains(event.relatedTarget)) resetDropZone();
+});
+dropZone.addEventListener('drop', event => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  const files = Array.from(event.dataTransfer.files);
+  resetDropZone();
+  enqueue(files);
+});
+// A missed target should leave the exchange open instead of navigating to the local file.
+window.addEventListener('dragover', event => {
+  if (!hasFiles(event) || dropZone.contains(event.target)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'none';
+  if (dropZone.classList.contains('drag')) resetDropZone();
+});
+window.addEventListener('drop', event => {
+  if (hasFiles(event)) event.preventDefault();
+  resetDropZone();
+});
+window.addEventListener('dragend', resetDropZone);
+window.addEventListener('blur', resetDropZone);
 document.addEventListener('click', event => {
   const link = event.target.closest('a[download]');
   if (!link || link.getAttribute('aria-disabled') === 'true') return;

@@ -22,13 +22,15 @@ Discovery uses signed UDP multicast announcements to 239.255.47.83 on port 47831
 ![A host pairs a second browser, sends two files, receives a reply, and downloads the exchange as a ZIP](docs/media/exchange.gif)
 
 1. **Pair.** Open **Show QR code** on the host. Scan it on the other device, or open the displayed address and enter the eight-digit code.
-2. **Send.** Drop one or more files onto the host page or select **Choose files**. A batch starts one exchange. Either device can send first.
+2. **Send.** Drag one or more files onto the dashed **Drag & drop files here** area. When it turns green and shows **Drop to send**, release the files. You can also select **Choose files**. A batch starts one exchange. Either device can send first.
 3. **Reply.** On the receiving device, select **Open exchange**, then **Reply with files**. Keep the page open to see incoming files and transfer progress.
 4. **Save.** Select **Download** beside a file or **Download all** inside the exchange to save a ZIP. **Download all** on the dashboard includes every exchange. Duplicate names get numbered inside the archive.
 
 5. **Clean up.** After verifying your saved files, select **Remove downloaded** in the exchange or on the dashboard. It removes the shared copies that reached this browser during its pairing session, including ZIP contents. The host can also use **Remove** next to any file. Removing the last file clears the exchange on all devices.
 
 <img src="docs/media/mobile-exchange.png" width="300" alt="Mobile exchange with files from both devices, reply and download buttons, and a completed upload">
+
+![The dashed drop zone turns green and shows “Release to send 2 files” when two files are dragged over it.](docs/media/drop-zone.gif)
 
 The walkthrough uses two isolated browser sessions and sample files. The pairing code shown in the images has expired.
 
