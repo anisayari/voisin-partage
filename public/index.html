@@ -1,49 +1,20 @@
 <!doctype html>
-<html lang="fr">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#183830">
-  <title>Voisin · Partage local</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
-</head>
-<body>
-  <header><div class="bar"><span class="brand"><i aria-hidden="true"></i>voisin</span><span id="connection">Partage local</span></div></header>
-  <main>
-    <div id="notice" role="status"></div>
-    <section id="pairing" hidden class="card pairing">
-      <h1>Rejoindre le PC</h1>
-      <p>Saisis le code à huit chiffres affiché dans Voisin sur ton ordinateur.</p>
-      <form><label for="pin">Code d’association</label><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required><button>Se connecter</button></form>
-    </section>
-    <div id="room" hidden>
-      <h1>Espace de partage<span>.</span></h1>
-      <div class="columns">
-        <section class="card drop" id="drop">
-          <div class="upload-mark" aria-hidden="true">↑</div>
-          <h2>Déposer des fichiers</h2>
-          <p>Glisse tes fichiers ici ou choisis-les sur ton appareil.</p>
-          <button id="choose">Choisir des fichiers</button>
-          <input type="file" id="picker" multiple hidden>
-          <div id="transfer" hidden><label for="progress" id="current"></label><progress id="progress" max="100" value="0"></progress></div>
-          <ul id="errors" aria-live="polite"></ul>
-        </section>
-        <aside id="invite" hidden class="card invite">
-          <h2>Associer un appareil</h2>
-          <p>Sur le même Wi-Fi, scanne ce QR code ou ouvre l’adresse et saisis le code.</p>
-          <div class="ticket"><img id="qr" alt="QR code d’association" width="120" height="120"><div><small>Code d’association</small><strong id="digits"></strong></div></div>
-          <code id="address"></code>
-        </aside>
-      </div>
-      <section class="library">
-        <div class="section-title"><h2>Fichiers partagés</h2><span id="count">0</span></div>
-        <p id="empty">Les fichiers déposés depuis tes appareils apparaîtront ici.</p>
-        <ul id="files"></ul>
-      </section>
-      <button id="stop" hidden>Arrêter le partage</button>
-    </div>
-    <noscript>Active JavaScript pour ouvrir Voisin.</noscript>
-  </main>
-</body>
-</html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f6f5f9"><title>Voisin · Partage local</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs><symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 17-8-6 18-3-7-8-3Zm8 3 9-11"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l2 3h9v12H3Z"/></symbol><symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6Zm-4 9 3 3 5-6"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><path d="m3 14 3-9h12l3 9v5H3Zm0 0h6l1 2h4l1-2h6"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3v3h-6z"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a8 8 0 1 0 10 0"/></symbol></defs></svg>
+<header><div class="bar"><span class="brand"><i><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></i>voisin</span><span class="bar-rule"></span><span class="brand-sub">Partage local</span><span id="connection">Connexion…</span></div></header>
+<main><div id="notice" role="status"></div>
+<section id="pairing" hidden class="card pairing"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h1>Rejoindre l’espace</h1><p>Saisis le code à huit chiffres affiché sur l’ordinateur hôte.</p><form><label for="pin">Code d’association</label><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required><button>Se connecter <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></form></section>
+<div id="room" hidden>
+<div class="page-title"><h1>Mes transferts<span>.</span></h1><p>Envoie et reçois des fichiers entre tes appareils.</p></div>
+<div id="arrival" hidden><span role="status" id="arrival-text"></span><button id="arrival-open" class="open">Ouvrir l’échange</button></div>
+<div class="columns"><section id="drop" class="hero"><div class="hero-content"><h2>Envoyer des<br>fichiers</h2><p>Glisse-les ici pour ouvrir un échange.</p><button id="choose"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> Choisir des fichiers</button></div><div class="art" aria-hidden="true"><i></i><i></i><i></i><div class="paper back"></div><div class="paper sheet"><b></b><b></b><b></b></div><div class="folder-face"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div></div></section>
+<aside class="card device-card"><div class="card-heading"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h2 id="side-title">Associer un appareil</h2></div>
+<div id="invite" hidden><div class="ticket"><img id="qr" alt="QR code d’association" width="116" height="116"><div><small>Code d’association</small><strong id="digits"></strong><p>Scanne le QR code depuis ton téléphone.</p></div></div><code id="address"></code></div>
+<div id="network" hidden><span class="network-state"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> Accès local uniquement</span><p id="network-message"></p></div><p id="guest" hidden>Tu peux envoyer des fichiers et répondre aux échanges depuis cet appareil.</p></aside></div>
+<input type="file" id="picker" multiple hidden>
+<section id="activity" hidden class="card activity"><h2>Progression des transferts</h2><div id="outgoing"></div><div id="incoming"></div><div id="downloads"></div><ul id="errors" aria-live="polite"></ul></section>
+<section class="library card"><div class="section-title"><div class="card-heading"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg></div><h2>Échanges</h2><span id="count">0</span></div><a id="download-all" class="secondary" download href="/zip/all"><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg> Tout télécharger</a></div>
+<div id="empty"><div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg></div><strong>Aucun échange pour le moment</strong><p>Les fichiers envoyés et reçus apparaîtront ici.</p></div><ul id="threads"></ul></section>
+<button id="stop" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg> Arrêter le partage</button></div><noscript>Active JavaScript pour ouvrir Voisin.</noscript></main>
+<dialog id="exchange"><div class="dialog-top"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div><button id="close" class="icon-button" aria-label="Fermer"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div><h2>Échange de fichiers</h2><p id="thread-summary"></p><ul id="files"></ul><div class="actions"><button id="reply"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg> Répondre avec des fichiers</button><a id="thread-download" class="secondary" download><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg> Tout télécharger</a></div><div id="dialog-activity" role="status"></div></dialog>
+</body></html>

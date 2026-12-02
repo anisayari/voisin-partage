@@ -29,6 +29,7 @@ cat > "$dest/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>1.1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/><key>NSExceptionDomains</key><dict><key>127.0.0.1</key><dict><key>NSExceptionAllowsInsecureHTTPLoads</key><true/></dict></dict></dict>
 <key>NSLocalNetworkUsageDescription</key><string>Échanger des fichiers avec tes appareils sur ton réseau domestique.</string>
 </dict></plist>
 PLIST

@@ -14,6 +14,19 @@ jobs:
       - run: sudo ifconfig lo0 alias 127.0.0.2
       - run: npm test
       - run: bash macos/build.sh
+      - name: Vérifier le lancement du menu et du serveur sur Mac
+        run: |
+          dist/Voisin.app/Contents/MacOS/Voisin &
+          menu_pid=$!
+          trap 'kill "$menu_pid" 2>/dev/null || true' EXIT
+          for n in {1..30}; do
+            if curl -fsS http://127.0.0.1:47831/ -o /tmp/voisin-index; then break; fi
+            sleep 1
+          done
+          grep -q 'Mes transferts' /tmp/voisin-index
+          curl -fsS -X POST -H 'X-Voisin: 1' -c /tmp/voisin-cookie http://127.0.0.1:47831/api/pair
+          curl -fsS -b /tmp/voisin-cookie http://127.0.0.1:47831/api/state | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!v.onPC||v.invitation)process.exit(1)})"
+          curl -fsS -X POST -H 'X-Voisin: 1' -b /tmp/voisin-cookie http://127.0.0.1:47831/api/stop
       - uses: actions/upload-artifact@v4
         with:
           name: Voisin-macOS
