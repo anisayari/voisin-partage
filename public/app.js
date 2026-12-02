@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const pc = location.hostname === '127.0.0.1';
 const notice = text => { $('notice').textContent = text; };
 const batches = [];
-let sending = false, device, groups = new Map(), currentThread, pickerThread;
+let sending = false, device, groups = new Map(), pickerThread;
 let signature, refreshId = 0;
 let read;
 try { read = new Set(JSON.parse(localStorage.getItem('voisin-read') || '[]')); }
@@ -36,42 +36,38 @@ function details(title, subtitle) {
 const countText = n => n + (n === 1 ? ' file' : ' files');
 const mine = file => file.device ? file.device === device : pc && file.source === 'PC';
 const source = file => mine(file) ? 'This device' : file.source === 'PC' ? 'Host computer' : 'Paired device';
-function openThread(id) {
-  currentThread = id;
-  renderDialog();
-  renderThreads();
-  if (!$('exchange').open) $('exchange').showModal();
+function actionLabel(control, label) {
+  control.title = label;
+  control.setAttribute('aria-label', label);
 }
-function renderDialog() {
-  const files = groups.get(currentThread);
-  if (!files) { if ($('exchange').open) $('exchange').close(); return; }
-  let changed = false;
-  const rows = files.map(file => {
-    if (!read.has(file.id)) { read.add(file.id); changed = true; }
-    const row = element('li');
-    const link = element('a', 'Download', 'download');
-    link.href = '/f/' + file.id;
-    link.download = file.name;
-    link.setAttribute('aria-label', 'Download ' + file.name);
-    row.append(details(file.name, source(file) + ' · ' + sizeText(file.size)), link);
-    if (pc || file.downloaded) {
-      const remove = element('button', 'Remove', 'remove');
-      remove.setAttribute('aria-label', 'Remove ' + file.name);
-      remove.onclick = () => removeFiles([file]);
-      row.append(remove);
-    }
-    return row;
-  });
-  if (changed) { try { localStorage.setItem('voisin-read', JSON.stringify([...read])); } catch {} }
-  $('files').replaceChildren(...rows);
-  $('thread-summary').textContent = countText(files.length) + ' · ' + sizeText(files.reduce((n, f) => n + f.size, 0));
-  $('thread-download').href = '/zip/' + currentThread;
-  configureCleanup($('clean-exchange'), files);
+function iconAction(tag, symbol, label) {
+  const control = element(tag, '', 'exchange-action');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#i-' + symbol);
+  svg.classList.add('icon');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  control.append(svg);
+  actionLabel(control, label);
+  return control;
+}
+function downloadAction(file) {
+  const link = iconAction('a', 'down', 'Download ' + file.name);
+  link.href = '/f/' + file.id;
+  link.download = file.name;
+  return link;
+}
+function removeAction(files, label) {
+  const button = iconAction('button', 'trash', label);
+  button.classList.add('danger');
+  button.onclick = () => removeFiles(files);
+  return button;
 }
 function configureCleanup(button, files) {
   const downloaded = files.filter(file => file.downloaded);
   button.hidden = !downloaded.length;
-  button.textContent = 'Remove downloaded (' + downloaded.length + ')';
+  actionLabel(button, 'Remove downloaded files (' + downloaded.length + ')');
   button.onclick = () => removeFiles(downloaded);
 }
 async function removeFiles(files) {
@@ -90,36 +86,86 @@ async function removeFiles(files) {
 }
 function renderThreads() {
   const rows = [];
-  let latestUnread;
   for (const [id, files] of groups) {
-    const row = element('li');
-    const fresh = files.filter(f => !mine(f) && !read.has(f.id)).length;
-    if (fresh && !latestUnread) latestUnread = { id, fresh, file: files.find(f => !mine(f) && !read.has(f.id)) };
+    const row = element('li', '', 'exchange-row');
+    row.id = 'exchange-' + id;
+    row.tabIndex = -1;
     const latest = files[0];
+    const first = files[files.length - 1];
+    const single = files.length === 1;
     const time = new Date(latest.date).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' });
-    const text = fresh ? countText(fresh) + ' received' : source(latest);
-    const box = details(files[files.length - 1].name, [text, countText(files.length), time].join(' · '));
-    if (fresh) box.lastChild.className = 'fresh';
-    const button = element('button', 'Open exchange', 'open');
-    button.onclick = () => openThread(id);
-    row.append(box, button); rows.push(row);
+    const title = single ? first.name : countText(files.length);
+    const head = element('div', '', 'exchange-line');
+    const box = details(title, [source(latest), time].join(' · '));
+    const actions = element('div', '', 'exchange-tools');
+    const reply = iconAction('button', 'reply', 'Reply with files to ' + first.name);
+    reply.onclick = () => choose(id);
+    const zip = iconAction('a', 'archive', 'Download exchange as ZIP: ' + first.name);
+    zip.href = '/zip/' + id;
+    zip.download = '';
+    if (single) actions.append(downloadAction(first));
+    actions.append(reply, zip);
+    if (single && (pc || first.downloaded)) actions.append(removeAction([first], 'Remove ' + first.name));
+    if (!single) {
+      const downloaded = files.filter(file => file.downloaded);
+      if (downloaded.length) actions.append(removeAction(downloaded, 'Remove downloaded files in this exchange (' + downloaded.length + ')'));
+    }
+    head.append(box, actions);
+    row.append(head);
+    if (!single) {
+      const items = element('ul', '', 'exchange-files');
+      for (const file of files) {
+        const item = element('li', '', 'exchange-line');
+        const tools = element('div', '', 'exchange-tools');
+        tools.append(downloadAction(file));
+        if (pc || file.downloaded) tools.append(removeAction([file], 'Remove ' + file.name));
+        item.append(details(file.name, source(file) + ' · ' + sizeText(file.size)), tools);
+        items.append(item);
+      }
+      row.append(items);
+    }
+    const fresh = files.filter(f => !mine(f) && !read.has(f.id));
+    if (fresh.length) {
+      const badge = element('small', countText(fresh.length) + ' received', 'fresh');
+      box.append(badge);
+      row.addEventListener('click', () => markRead(id), { once: true });
+    }
+    rows.push(row);
   }
   $('threads').replaceChildren(...rows);
-  $('arrival').hidden = !latestUnread;
-  if (latestUnread) {
-    $('arrival-text').textContent = latestUnread.fresh === 1 ? 'File received · ' + latestUnread.file.name : latestUnread.fresh + ' files received';
-    $('arrival-open').onclick = () => openThread(latestUnread.id);
-  }
+  updateArrival();
   $('count').textContent = groups.size;
   $('empty').hidden = groups.size > 0;
   $('download-all').setAttribute('aria-disabled', String(!groups.size));
   $('download-all').tabIndex = groups.size ? 0 : -1;
   configureCleanup($('clean-all'), [...groups.values()].flat());
 }
+function markRead(id) {
+  for (const file of groups.get(id) || []) read.add(file.id);
+  try { localStorage.setItem('voisin-read', JSON.stringify([...read])); } catch {}
+  $('exchange-' + id)?.querySelector('.fresh')?.remove();
+  updateArrival();
+}
+function updateArrival() {
+  let latestUnread;
+  for (const [id, files] of groups) {
+    const unread = files.filter(file => !mine(file) && !read.has(file.id));
+    if (unread.length) { latestUnread = { id, fresh: unread.length, file: unread[0] }; break; }
+  }
+  $('arrival').hidden = !latestUnread;
+  if (latestUnread) {
+    $('arrival-text').textContent = latestUnread.fresh === 1 ? 'File received · ' + latestUnread.file.name : latestUnread.fresh + ' files received';
+    $('arrival-open').onclick = () => {
+      const row = $('exchange-' + latestUnread.id);
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'center' });
+      markRead(latestUnread.id);
+    };
+  }
+}
 function syncActivity() {
   const children = ['outgoing', 'incoming', 'downloads', 'errors'].map($);
   $('activity').hidden = children.every(el => !el.children.length);
-  $('dialog-activity').replaceChildren(...children.flatMap(el => [...el.children].map(node => node.cloneNode(true))));
 }
 function meter(label, loaded, total, done = false) {
   const percent = done ? 100 : total ? Math.min(99, Math.floor(100 * loaded / total)) : 0;
@@ -133,7 +179,6 @@ function meter(label, loaded, total, done = false) {
 }
 function showPairing() {
   updatePeers({ onPC: false });
-  if ($('exchange').open) $('exchange').close();
   $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Local file sharing';
 }
 async function pair(code = '') {
@@ -173,7 +218,6 @@ async function refresh() {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(file);
   }
-  if ($('exchange').open) renderDialog();
   renderThreads();
 }
 function upload(file, exchange, onProgress) {
@@ -215,9 +259,6 @@ async function enqueue(files, exchange = newId()) {
 }
 function choose(id) { pickerThread = id; $('picker').click(); }
 $('choose').onclick = () => choose();
-$('reply').onclick = () => choose(currentThread);
-$('close').onclick = () => $('exchange').close();
-$('exchange').onclose = () => { currentThread = undefined; };
 $('picker').onchange = e => { enqueue([...e.target.files], pickerThread); e.target.value = ''; };
 const dropZone = $('drop');
 const dropHint = $('drop-hint');
