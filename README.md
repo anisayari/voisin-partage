@@ -26,7 +26,17 @@ Discovery uses signed UDP multicast announcements to 239.255.47.83 on port 47831
 3. **Reply.** On the receiving device, select the curved reply arrow beside the exchange to add files. Keep the page open to see incoming files and transfer progress.
 4. **Save.** Use the download arrow beside a file to save it directly. Exchanges with two or more files also have an archive icon for their ZIP. When at least two files are shared, the archive icon in the header downloads them all. Duplicate names get numbered inside the archive.
 
-5. **Clean up.** Clicking a trash icon immediately removes the shared copies from Voisin for everyone. Files already saved on your devices stay there. The host can remove any shared file. Paired browsers can remove the files they downloaded during their session, including ZIP contents. Removing the last file clears the exchange.
+5. **Clean up.** Choose the trash icon and confirm to remove shared copies for everyone. Files already saved on your devices stay there. The host can remove any shared file. Paired browsers can remove files fully delivered during their session, including ZIP contents. A partial response grants no removal rights. Removing the last file clears the exchange.
+
+## Interrupted transfers
+
+The eight-digit invitation and QR code expire after ten minutes. Get a fresh invitation from the host if needed. Existing sessions stay connected when the code changes.
+
+Keep the sending tab open. Voisin sends blocks up to 2 MiB and retries transient failures automatically. **Resume sending** continues from the last acknowledged block if the same tab, host and session are still available. After 20 minutes of inactivity, a page reload or a server restart, select the file again. A new selection starts a new upload. The host limits unfinished uploads to three per session and 24 overall, accepts eight simultaneous blocks and checks for 32 MiB of free space beyond the incoming block.
+
+Voisin verifies each block and rechecks the completed file on disk against the sender's SHA-256 before sharing. A lost final acknowledgement can be replayed without creating a duplicate within the receipt window. Use **SHA-256** to compare a saved file with the host's record. Older exchanges may lack a recorded digest. The integrity check cannot protect plain HTTP against a malicious network. Use a trusted network.
+
+**Delivered to browser** means the server finished sending the complete response. Check the saved file on your device before removing the shared copy. Single-file downloads support byte ranges for clients that can resume them.
 
 <img src="docs/media/mobile-exchange.png" width="300" alt="Mobile exchange with inline reply, download, ZIP and cleanup icons beside the files">
 
@@ -53,7 +63,11 @@ Both desktop menus can show the QR code, open the web interface, turn sharing on
 
 ## Storage
 
-Files are stored under `~/Downloads/Voisin` on the host. Each upload has its own directory, with the original file under `contenu/` and its metadata in `info.json`. Interrupted shutdowns can leave temporary `.part-` directories that can be removed while the server is stopped.
+Files are stored under `~/Downloads/Voisin` on the host. Each upload has its own directory, with a shared copy under `contenu/` and its metadata in `info.json`.
+
+On the host, **Clear shared copies when Voisin stops** is available under **Exchanges**. With this setting on, quitting Voisin or stopping sharing deletes the shared copies for every device. Save any received files you need elsewhere first. The originals you sent, files saved elsewhere, paired favorites and login preferences are preserved. Closing a browser tab or refreshing the page leaves the session running.
+
+The host remembers this choice for the selected upload directory in `storage.json` in its private configuration directory. If Voisin is interrupted, the next startup clears old exchanges before accepting requests. Voisin only removes files identified by upload records. Unrecognized files and links are left alone. Check the sharing folder if Voisin reports a cleanup warning. Hosts that have never enabled this option keep their exchanges across restarts.
 
 ## Development
 

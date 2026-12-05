@@ -16,11 +16,14 @@
   <div class="art" aria-hidden="true"><i></i><i></i><i></i><div class="paper back"></div><div class="paper sheet"><b></b><b></b><b></b></div><div class="folder-face"><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></div></div>
 </section>
 <aside class="card device-card"><div class="card-heading"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h2 id="side-title">Pair a device</h2></div>
-<div id="invite" hidden><div class="ticket"><img id="qr" alt="Device pairing QR code" width="116" height="116"><div><small>Pairing code</small><strong id="digits"></strong><p>Scan the QR code with your phone.</p></div></div><code id="address"></code></div>
+<div id="invite" hidden><div class="ticket"><img id="qr" alt="Device pairing QR code" width="116" height="116"><div><small>Pairing code</small><strong id="digits"></strong><p>Scan the QR code with your phone.</p><small id="validity"></small></div></div><code id="address"></code></div>
 <div id="network" hidden><span class="network-state"><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> This computer only</span><p id="network-message"></p></div><p id="guest" hidden>You can send files and reply to exchanges from this device.</p></aside></div>
 <input type="file" id="picker" multiple hidden>
 <section id="activity" hidden class="card activity"><h2>Transfer progress</h2><div id="outgoing"></div><div id="incoming"></div><div id="downloads"></div><ul id="errors" aria-live="polite"></ul></section>
 <section class="library card"><div class="section-title"><div class="card-heading"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg></div><h2>Exchanges</h2><span id="count">0</span></div><div class="exchange-tools"><a id="download-all" hidden class="exchange-action" download href="/zip/all" aria-label="Download all exchanges as ZIP" title="Download all exchanges as ZIP"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg></a><button id="clean-all" class="exchange-action danger" hidden aria-label="Remove downloaded files" title="Remove downloaded files"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button></div></div>
+<label id="retention-option" hidden><input type="checkbox" id="clear-on-exit"> Clear shared copies when Voisin stops</label>
+<p id="retention" hidden>Shared copies are deleted when the host stops Voisin. Save any files you want to keep.</p>
+<p id="cleanup-warning" role="status" hidden>Some previous items could not be cleared. They are no longer shared. Check your Voisin folder.</p>
 <div id="empty"><div class="empty-icon"><svg class="icon" aria-hidden="true"><use href="#i-inbox"/></svg></div><strong>No exchanges yet</strong><p>Files you send and receive will appear here.</p></div><ul id="threads"></ul></section>
 <button id="stop" hidden><svg class="icon" aria-hidden="true"><use href="#i-power"/></svg> Stop sharing</button></div><noscript>Enable JavaScript to open Voisin.</noscript></main>
 <dialog id="peer-panel" aria-labelledby="peer-title">

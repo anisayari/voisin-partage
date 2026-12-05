@@ -1,5 +1,8 @@
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { Transform } from 'node:stream';
+import { storedPath } from './transfers.js';
 import yazl from 'yazl';
 
 export function archive(files, directory) {
@@ -16,9 +19,21 @@ export function archive(files, directory) {
     names.add(name.toLowerCase());
     zip.addReadStreamLazy(name, { size: file.size, compress: false, mtime: new Date(file.date) }, cb => {
       if (stopped) return cb(new Error('Download interrupted.'));
-      input = createReadStream(path.join(directory, file.id, 'contenu', file.name));
-      input.on('error', error => zip.outputStream.destroy(error));
-      cb(null, input);
+      storedPath(directory, file).then(target => {
+        if (stopped) return cb(new Error('Download interrupted.'));
+        input = createReadStream(target);
+        input.on('error', error => zip.outputStream.destroy(error));
+        if (!file.sha256) return cb(null, input);
+        const hash = createHash('sha256');
+        const checked = new Transform({
+          transform(chunk, enc, done) { hash.update(chunk); done(null, chunk); },
+          flush(done) {
+            done(hash.digest('hex') === file.sha256 ? null : new Error('Stored file integrity check failed.'));
+          }
+        });
+        checked.on('error', error => zip.outputStream.destroy(error));
+        cb(null, input.pipe(checked));
+      }).catch(error => zip.outputStream.destroy(error));
     });
   }
   zip.outputStream.once('close', () => { stopped = true; input?.destroy(); });

@@ -71,6 +71,9 @@ function configureCleanup(button, files) {
   button.onclick = () => removeFiles(downloaded);
 }
 async function removeFiles(files) {
+  if (!files.length) return;
+  const label = files.length === 1 ? '“' + files[0].name + '”' : countText(files.length);
+  if (!confirm('Remove ' + label + ' from Voisin on the host? This removes the shared copy for all devices.')) return;
   let removed = 0;
   try {
     for (const file of files) {
@@ -81,6 +84,15 @@ async function removeFiles(files) {
   } catch (error) { alert(error.message); }
   if (removed) notice(countText(removed) + ' removed from Voisin.');
   await refresh().catch(error => notice(error.message));
+}
+function fileInfo(file, title, caption) {
+  const block = details(title, caption);
+  if (file.sha256) {
+    const proof = element('details', '', 'checksum');
+    proof.append(element('summary', 'SHA-256'), element('code', file.sha256));
+    block.append(proof);
+  }
+  return block;
 }
 function renderThreads() {
   const rows = [];
@@ -94,7 +106,7 @@ function renderThreads() {
     const time = new Date(latest.date).toLocaleString('en', { dateStyle: 'short', timeStyle: 'short' });
     const title = single ? first.name : countText(files.length);
     const head = element('div', '', 'exchange-line');
-    const box = details(title, [source(latest), time].join(' · '));
+    const box = single ? fileInfo(first, title, [source(latest), sizeText(first.size), time].join(' · ')) : details(title, [source(latest), time].join(' · '));
     const actions = element('div', '', 'exchange-tools');
     const reply = iconAction('button', 'reply', 'Reply with files to ' + first.name);
     reply.onclick = () => choose(id);
@@ -118,7 +130,7 @@ function renderThreads() {
         const tools = element('div', '', 'exchange-tools');
         tools.append(downloadAction(file));
         if (pc || file.downloaded) tools.append(removeAction([file], 'Remove ' + file.name));
-        item.append(details(file.name, source(file) + ' · ' + sizeText(file.size)), tools);
+        item.append(fileInfo(file, file.name, source(file) + ' · ' + sizeText(file.size)), tools);
         items.append(item);
       }
       row.append(items);
@@ -189,13 +201,21 @@ async function refresh() {
   const id = ++refreshId;
   const res = await fetch('/api/state');
   if (id !== refreshId) return;
-  if (res.status === 401) return pc ? pair() : showPairing();
+  if (res.status === 401) {
+    if (pc) return pair();
+    if (!$('room').hidden) notice('Your session expired. Enter the current pairing code.');
+    return showPairing();
+  }
   if (!res.ok) throw new Error('Sharing is unavailable.');
   const data = await res.json();
   if (id !== refreshId) return;
   updatePeers(data);
   $('pairing').hidden = true; $('room').hidden = false;
   $('stop').hidden = !data.onPC;
+  $('retention-option').hidden = !data.onPC || typeof data.clearOnExit !== 'boolean';
+  if (!$('clear-on-exit').disabled) $('clear-on-exit').checked = Boolean(data.clearOnExit);
+  $('retention').hidden = !data.clearOnExit;
+  $('cleanup-warning').hidden = !data.cleanupWarning;
   $('connection').textContent = data.onPC ? 'Host computer' : 'Paired device';
   $('invite').hidden = !data.invitation?.url;
   $('network').hidden = !data.onPC || !$('invite').hidden;
@@ -205,6 +225,8 @@ async function refresh() {
   if (data.invitation?.url) {
     $('digits').textContent = data.invitation.code.replace(/(.{4})(.{4})/, '$1 $2');
     $('address').textContent = data.invitation.url;
+    const minutes = Math.max(1, Math.ceil(data.invitation.secondsLeft / 60));
+    $('validity').textContent = 'New code in ' + minutes + (minutes === 1 ? ' minute.' : ' minutes.');
     if ($('qr').getAttribute('src') !== data.invitation.qr) $('qr').src = data.invitation.qr;
   } else { $('digits').textContent = ''; $('qr').removeAttribute('src'); $('address').textContent = ''; }
   $('incoming').replaceChildren(...(data.uploads || []).map(u => meter('Receiving · ' + u.name, u.loaded, u.size)));
@@ -212,6 +234,11 @@ async function refresh() {
   const next = JSON.stringify([data.device, data.files]);
   if (signature === next) return;
   signature = next; device = data.device; groups = new Map();
+  if (data.clearOnExit && read.size) {
+    const shared = new Set(data.files.map(file => file.id));
+    for (const id of read) if (!shared.has(id)) read.delete(id);
+    try { localStorage.setItem('voisin-read', JSON.stringify([...read])); } catch {}
+  }
   for (const file of data.files) {
     const key = file.exchange || file.id;
     if (!groups.has(key)) groups.set(key, []);
@@ -219,43 +246,58 @@ async function refresh() {
   }
   renderThreads();
 }
-function upload(file, exchange, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/files');
-    xhr.setRequestHeader('X-Voisin', '1');
-    xhr.setRequestHeader('X-Voisin-Name', encodeURIComponent(file.name));
-    xhr.setRequestHeader('X-Voisin-Exchange', exchange);
-    xhr.upload.onprogress = e => onProgress(e.loaded);
-    xhr.onerror = () => reject(new Error('Connection interrupted.'));
-    xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error(xhr.response?.error || 'Upload interrupted.'));
-    xhr.responseType = 'json'; xhr.send(file);
-  });
-}
-async function enqueue(files, exchange = newId()) {
+function enqueue(files, exchange = newId()) {
   if (!files.length) return;
-  batches.push({ files, exchange });
+  return runBatch(files.map(file => ({ file, exchange })));
+}
+
+function reportFailure(job, error) {
+  const row = element('li', job.file.name + ' · ' + error.message);
+  if (error.retry) {
+    const resume = element('button', 'Resume sending');
+    resume.type = 'button';
+    resume.onclick = () => { row.remove(); runBatch([job]); };
+    row.append(resume);
+  }
+  const dismiss = element('button', 'Dismiss');
+  dismiss.type = 'button';
+  dismiss.onclick = () => { row.remove(); syncActivity(); };
+  row.append(dismiss);
+  $('errors').append(row);
+  syncActivity();
+}
+
+async function runBatch(batch) {
+  batches.push(batch);
   if (sending) return;
-  sending = true; $('errors').replaceChildren();
+  sending = true;
   try {
     while (batches.length) {
-      const batch = batches.shift();
-      const total = batch.files.reduce((n, f) => n + f.size, 0);
+      const jobs = batches.shift();
+      const total = jobs.reduce((n, job) => n + job.file.size, 0);
       let loaded = 0, success = 0;
-      for (const file of batch.files) {
-        const update = bytes => {
-          $('outgoing').replaceChildren(meter('Sending · ' + file.name, loaded + bytes, total)); syncActivity();
+      for (const job of jobs) {
+        const { file } = job;
+        const update = (bytes, verifying) => {
+          const label = verifying ? 'Sending and verifying · ' : 'Sending · ';
+          $('outgoing').replaceChildren(meter(label + file.name, loaded + bytes, total));
+          syncActivity();
         };
-        update(0);
-        try { await upload(file, batch.exchange, update); success++; loaded += file.size; }
-        catch (error) { $('errors').append(element('li', file.name + ' · ' + error.message)); }
+        update(job.offset || 0);
+        try {
+          const { upload } = await import('./upload.js');
+          await upload(job, update);
+          success++;
+          loaded += file.size;
+        } catch (error) { reportFailure(job, error); }
       }
-      $('outgoing').replaceChildren(meter(countText(success) + ' sent', loaded, total, success === batch.files.length));
+      $('outgoing').replaceChildren(meter(countText(success) + ' verified on host', loaded, total, success === jobs.length));
       syncActivity();
       await refresh().catch(error => notice(error.message));
     }
   } finally { sending = false; }
 }
+
 function choose(id) { pickerThread = id; $('picker').click(); }
 $('choose').onclick = () => choose();
 $('picker').onchange = e => { enqueue([...e.target.files], pickerThread); e.target.value = ''; };
@@ -327,6 +369,10 @@ document.addEventListener('click', event => {
       if (!res.ok) throw new Error();
       const job = await res.json();
       if (job.state === 'error') throw new Error();
+      if (job.state === 'partial') {
+        row.replaceChildren(element('p', 'Partial download · Check the complete file before removing it.'));
+        return;
+      }
       const done = job.state === 'done';
       paint((done ? 'Delivered to browser · ' : 'Downloading · ') + title, job.loaded, job.total, done);
       if (!done) return setTimeout(poll, 350);
@@ -335,8 +381,31 @@ document.addEventListener('click', event => {
   }
   setTimeout(poll, 200);
 });
+$('clear-on-exit').onchange = async event => {
+  const input = event.currentTarget;
+  const enabled = input.checked;
+  if (enabled && !confirm('Delete all shared copies each time Voisin stops? Save any files you need elsewhere first.')) {
+    input.checked = false;
+    return;
+  }
+  input.disabled = true;
+  try {
+    const res = await fetch('/api/settings/clear-on-exit', {
+      method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Clear-On-Exit': enabled ? '1' : '0' }
+    });
+    if (!res.ok) throw new Error();
+    ++refreshId;
+    $('retention').hidden = !enabled;
+    notice(enabled ? 'Shared copies will be cleared when Voisin stops.' : 'Shared copies will be kept across restarts.');
+  } catch {
+    input.checked = !enabled;
+    notice('Could not save your storage setting. Try again.');
+  } finally { input.disabled = false; }
+};
 $('stop').onclick = async () => {
-  if (!confirm('Stop sharing on this computer?')) return;
+  const prompt = $('retention').hidden ? 'Stop sharing on this computer?' :
+    'Stop sharing and delete all shared copies? Original files and downloads saved elsewhere will stay.';
+  if (!confirm(prompt)) return;
   try {
     const res = await fetch('/api/stop', { method: 'POST', headers: { 'X-Voisin': '1' } });
     if (!res.ok) throw new Error();

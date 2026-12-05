@@ -11,6 +11,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "qrcode": "1.5.4",
     "yazl": "^3.3.1"
   }

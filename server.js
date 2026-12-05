@@ -3,7 +3,7 @@ import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
@@ -15,17 +15,36 @@ import { watchNetwork } from './network.js';
 import { trustMac } from './mac-network.js';
 import { createPeers } from './peers.js';
 import { discover } from './discovery.js';
+import { assertFolder, beginUpload, commitUpload, createTransfers, discardUpload, storedPath } from './transfers.js';
+import { clearOnExitFor, loadOrClear, setClearOnExit } from './storage.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/upload.js', ['upload.js', 'text/javascript; charset=utf-8']],
   ['/pairing.js', ['pairing.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
 ]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const hashAssets = new Set(['/hash/sha2.js', '/hash/_md.js', '/hash/_u64.js', '/hash/utils.js']);
 const privateIp = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/;
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const ipNumber = ip => ip.split('.').reduce((n, octet) => (n << 8) | Number(octet), 0);
+
+function rangeFor(header, total, res) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+  if (match && (match[1] || match[2]) && total > 0) {
+    const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2]));
+    const end = match[1] && match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+    if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end && start < total) {
+      res.statusCode = 206;
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+      return { start, end };
+    }
+  }
+  res.setHeader('Content-Range', 'bytes */' + total);
+  throw fail(416, 'Range not available.');
+}
 
 async function localInterface(preferred) {
   const candidates = Object.values(os.networkInterfaces()).flat()
@@ -49,7 +68,7 @@ async function localInterface(preferred) {
   }
 }
 
-function safeFilename(encoded) {
+export function safeFilename(encoded) {
   let name;
   try { name = decodeURIComponent(encoded || ''); }
   catch { throw fail(400, 'Could not read the file name.'); }
@@ -64,10 +83,11 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   directory = process.env.VOISIN_DIR || path.join(os.homedir(), 'Downloads', 'Voisin'),
   address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork,
   pairingDirectory = process.env.VOISIN_CONFIG_DIR || path.join(os.homedir(), '.voisin'),
-  computerName = os.hostname(), discoverPeers = discover } = {}) {
+  computerName = os.hostname(), discoverPeers = discover, now = Date.now } = {}) {
   const lan = await selectInterface(address);
   const newCode = () => String(randomInt(100000000)).padStart(8, '0');
   let code = newCode();
+  let expiresAt = 0, previousCode = '';
   const sessions = new Map();
   const failures = new Map();
   const files = new Map();
@@ -76,19 +96,31 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   const activeDownloads = new Set();
   const removing = new Set();
   await fs.mkdir(directory, { recursive: true });
-  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !uuid.test(entry.name)) continue;
-    try {
-      const meta = JSON.parse(await fs.readFile(path.join(directory, entry.name, 'info.json'), 'utf8'));
-      if (meta.id === entry.name && safeFilename(encodeURIComponent(meta.name)) === meta.name &&
-          (await fs.lstat(path.join(directory, entry.name, 'contenu', meta.name))).isFile()) files.set(meta.id, meta);
-    } catch { /* Ignore incomplete or moved uploads. */ }
-  }
+  const uploadPath = path.resolve(directory);
+  directory = await fs.realpath(directory);
+  const storage = { directory, files, safeFilename, clearOnExit: await clearOnExitFor(pairingDirectory, uploadPath) };
+  const transfers = createTransfers({ ...storage, uploads, now });
+  let ready = false, closing = false, cleanupSkipped = 0, savingPolicy = false;
   let lanUrl;
   let qr;
   let allowedUntil = 0;
   let stopDiscovery, discoveryUnavailable = false, retryDiscoveryAt = 0;
   const allowed = () => Boolean(lanUrl) && Date.now() < allowedUntil;
+  function rotateCode() {
+    previousCode = code;
+    do { code = newCode(); } while (code === previousCode);
+    expiresAt = now() + 10 * 60_000;
+    qr = undefined;
+  }
+  async function invitation() {
+    if (!allowed()) return null;
+    if (now() >= expiresAt) rotateCode();
+    const snapshot = code, url = lanUrl;
+    const image = qr || await QRCode.toDataURL(url + '/#' + snapshot, { width: 200, margin: 4 });
+    if (!allowed() || url !== lanUrl || code !== snapshot || now() >= expiresAt) return null;
+    qr = image;
+    return { code, url, qr, secondsLeft: Math.ceil((expiresAt - now()) / 1000) };
+  }
   function checkAttempts(ip) {
     const recent = (failures.get(ip) || []).filter(t => Date.now() - t < 60000);
     if (recent.length >= 8) throw fail(429, 'Wait one minute before trying again.');
@@ -96,8 +128,10 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   }
   function checkCode(ip, matches) {
     const recent = checkAttempts(ip);
+    if (now() >= expiresAt) rotateCode();
     if (!matches(code)) {
       failures.set(ip, [...recent, Date.now()]);
+      if (previousCode && matches(previousCode)) throw fail(410, 'That code expired. Use the current code on the host computer.');
       throw fail(401, 'Incorrect code. Check the code on the host computer.');
     }
     failures.delete(ip);
@@ -107,6 +141,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   });
   let networkMessage = 'Checking the network profile…';
   async function handle(req, res) {
+    if (!ready || closing) throw fail(503, 'Sharing is not available yet.');
     const onPC = req.socket.localAddress === '127.0.0.1';
     const host = req.socket.localAddress + ':' + req.socket.localPort;
     if (req.headers.host !== host || (!onPC && (Date.now() >= allowedUntil ||
@@ -120,6 +155,10 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     function json(body) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(body));
+    }
+    if (get && hashAssets.has(route)) {
+      res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+      return res.end(await fs.readFile(new URL('./node_modules/@noble/hashes/' + route.slice(6), import.meta.url)));
     }
     if (get && assets.has(route)) {
       const [name, type] = assets.get(route);
@@ -160,16 +199,34 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     }
     if (post && route === '/api/stop') {
       if (!onPC) throw fail(403, 'This action is available only on the host computer.');
-      res.once('finish', () => { close(); });
+      res.once('finish', () => { void close().catch(reportShutdownError); });
       return json({ ok: true });
     }
+    if (post && route === '/api/settings/clear-on-exit') {
+      if (!onPC || device !== 'pc') throw fail(403, 'Only the host can change storage settings.');
+      const value = req.headers['x-voisin-clear-on-exit'];
+      if (value !== '1' && value !== '0') throw fail(400, 'Choose whether to clear shared copies on exit.');
+      if (uploadPath !== directory) throw fail(409, 'Automatic cleanup requires a direct sharing folder.');
+      if (savingPolicy) throw fail(409, 'Storage settings are being saved.');
+      savingPolicy = true;
+      try {
+        await setClearOnExit(pairingDirectory, directory, value === '1');
+        storage.clearOnExit = value === '1';
+        return json({ clearOnExit: storage.clearOnExit });
+      } finally { savingPolicy = false; }
+    }
     if (get && route === '/api/state') {
-      return json({ onPC, device, networkMessage, invitation: onPC && lanUrl ? { code, url: lanUrl, qr } : null,
+      return json({ onPC, device, networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
+        invitation: onPC ? await invitation() : null,
         ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
         uploads: [...uploads.values()].filter(item => item.device !== device).map(({ name, size, writer }) =>
           ({ name, size, loaded: writer.bytesWritten })),
         files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date))
           .map(file => ({ ...file, downloaded: session.delivered.has(file.id) })) });
+    }
+    const isAuthorized = () => !closing && sessions.get(token) === session && session.expires > Date.now() && (onPC || allowed());
+    if (post && route === '/api/transfer') {
+      return json(await transfers.transfer(req, token, device, onPC, isAuthorized));
     }
     if (post && route.startsWith('/api/remove/')) {
       const id = route.slice('/api/remove/'.length);
@@ -183,6 +240,8 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       const content = path.join(folder, 'contenu');
       removing.add(id);
       try {
+        await assertFolder(folder);
+        await assertFolder(content);
         await fs.rm(path.join(content, file.name), { force: true });
         files.delete(id);
         for (const other of sessions.values()) other.delivered.delete(id);
@@ -203,21 +262,26 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       if (!uuid.test(exchange)) throw fail(400, 'Invalid exchange ID.');
       const temp = path.join(directory, '.part-' + id);
       const content = path.join(temp, 'contenu');
-      await fs.mkdir(content, { recursive: true });
+      await beginUpload(temp, { id, name, size });
       try {
         const target = path.join(content, name);
-        const writer = createWriteStream(target, { flags: 'wx' });
+        const writer = createWriteStream(target, { flags: 'wx', mode: 0o600 });
         uploads.set(id, { device, name, size, writer });
-        await pipeline(req, writer);
+        const hash = createHash('sha256');
+        const meter = new Transform({ transform(chunk, enc, done) { hash.update(chunk); done(null, chunk); } });
+        await pipeline(req, meter, writer);
         if ((await fs.stat(target)).size !== size) throw fail(400, 'Incomplete transfer.');
-        const meta = { id, name, size, exchange, device, date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
-        await fs.writeFile(path.join(temp, 'info.json'), JSON.stringify(meta));
-        await fs.rename(temp, path.join(directory, id));
+        if (!isAuthorized()) throw fail(401, 'Pair this device again.');
+        const sha256 = hash.digest('hex');
+        if (req.headers['x-voisin-sha256'] !== undefined && req.headers['x-voisin-sha256'] !== sha256)
+          throw fail(422, 'Verification failed.');
+        const meta = { id, name, size, sha256, exchange, device, date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
+        await commitUpload(directory, temp, meta);
         files.set(id, meta);
         return json(meta);
       } finally {
         uploads.delete(id);
-        await fs.rm(temp, { recursive: true, force: true });
+        if (!files.has(id)) await discardUpload(temp, path.join(content, name));
       }
     }
     if (get && route.startsWith('/api/download/')) {
@@ -229,59 +293,93 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       const url = new URL(route, 'http://' + host);
       const [, type, key] = url.pathname.split('/');
       const jobId = url.searchParams.get('job');
-      if (jobId && (!uuid.test(jobId) || downloads.has(jobId))) throw fail(400, 'Invalid download.');
       const single = type === 'f';
+      const previous = downloads.get(jobId);
+      const retry = previous && single && req.headers.range && previous.owner === token &&
+        previous.key === key && ['partial', 'error'].includes(previous.state);
+      if (jobId && (!uuid.test(jobId) || (previous && !retry))) throw fail(400, 'Invalid download.');
       const selected = single ? [files.get(key)].filter(Boolean)
         : [...files.values()].filter(f => key === 'all' || (f.exchange || f.id) === key);
       if (!selected.length) throw fail(404, single ? 'File not found.' : 'There are no files to download.');
       const ids = new Set(selected.map(file => file.id));
       if (selected.some(file => removing.has(file.id))) throw fail(409, 'A selected file is being removed.');
       activeDownloads.add(ids);
-      const job = { owner: token, loaded: 0, total: 0, state: 'active' };
+      const job = { owner: token, key, loaded: 0, total: 0, state: 'active' };
       if (jobId) downloads.set(jobId, job);
       try {
         let stream, name;
+        let hash, partial = false;
         if (single) {
           const file = selected[0];
-          const target = path.join(directory, file.id, 'contenu', file.name);
-          job.total = (await fs.stat(target)).size;
-          stream = createReadStream(target);
+          const target = await storedPath(directory, file);
+          job.total = file.size;
+          const etag = file.sha256 && '"' + file.sha256 + '"';
+          res.setHeader('Accept-Ranges', 'bytes');
+          if (etag) res.setHeader('ETag', etag);
+          const range = req.headers.range && (!req.headers['if-range'] || req.headers['if-range'] === etag)
+            ? rangeFor(req.headers.range, file.size, res) : undefined;
+          if (range) {
+            job.total = range.end - range.start + 1;
+            partial = job.total !== file.size;
+          }
+          if (file.sha256) {
+            const value = 'sha-256=:' + Buffer.from(file.sha256, 'hex').toString('base64') + ':';
+            res.setHeader('Repr-Digest', value);
+            if (!partial) {
+              res.setHeader('Content-Digest', value);
+              hash = createHash('sha256');
+            }
+          }
+          stream = createReadStream(target, range);
           name = file.name;
         } else {
+          for (const file of selected) await storedPath(directory, file);
           ({ stream, size: job.total } = archive(selected, directory));
           name = key === 'all' ? 'Voisin-files.zip' : 'Voisin-exchange.zip';
         }
         res.setHeader('Content-Length', job.total);
         res.setHeader('Content-Type', single ? 'application/octet-stream' : 'application/zip');
         res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
-        const meter = new Transform({ transform(chunk, enc, done) { job.loaded += chunk.length; done(null, chunk); } });
+        const meter = new Transform({
+          transform(chunk, enc, done) { hash?.update(chunk); job.loaded += chunk.length; done(null, chunk); },
+          flush(done) {
+            done(hash && hash.digest('hex') !== selected[0].sha256 ? fail(422, 'File integrity check failed.') : null);
+          }
+        });
         await pipeline(stream, meter, res);
         if (job.loaded !== job.total) throw fail(500, 'Incomplete download.');
+        if (partial) {
+          job.state = 'partial';
+          return;
+        }
         for (const id of ids) session.delivered.add(id);
         job.state = 'done';
       }
       catch (error) { job.state = 'error'; throw error; }
       finally {
         activeDownloads.delete(ids);
-        if (jobId) setTimeout(() => downloads.delete(jobId), 120000).unref();
+        if (jobId) setTimeout(() => { if (downloads.get(jobId) === job) downloads.delete(jobId); }, 120000).unref();
       }
       return;
     }
     throw fail(404, 'Unknown address.');
   }
   const servers = new Set();
+  const inFlight = new Set();
   async function bind(ip) {
     const server = http.createServer({ requestTimeout: 0, headersTimeout: 15000 }, (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-      handle(req, res).catch(error => {
+      const request = handle(req, res).catch(error => {
         if (res.headersSent || res.destroyed) return res.destroy();
         const status = error.status || (error.code === 'ENOENT' ? 404 : error.code === 'ENOSPC' ? 507 : 500);
         res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: error.status ? error.message : status === 507 ? 'Not enough disk space.' : 'File or storage unavailable.' }));
       });
+      inFlight.add(request);
+      request.finally(() => inFlight.delete(request));
     });
     server.setTimeout(120000);
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, ip, resolve));
@@ -294,8 +392,11 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     server.close(resolve);
     server.closeAllConnections();
   });
-  await bind('127.0.0.1');
-  let listener, closing = false, change = Promise.resolve();
+  // Claim the host port first. A second launch must never clear a running session.
+  const local = await bind('127.0.0.1');
+  try { cleanupSkipped = await loadOrClear(storage); }
+  catch (error) { await shutdown(local); throw error; }
+  let listener, change = Promise.resolve();
   function startDiscovery() {
     discoveryUnavailable = false;
     stopDiscovery = discoverPeers({ lan, allowed, beacon: () => peers.beacon(port), receive: peers.receive,
@@ -309,13 +410,13 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
           stopDiscovery?.(); stopDiscovery = undefined;
           peers.reset();
           await shutdown(listener); listener = undefined;
-          code = newCode();
+          rotateCode();
           for (const [key, session] of sessions) if (session.device !== 'pc') sessions.delete(key);
         }
       } else if (!listener) {
         listener = await bind(lan.address);
         const url = 'http://' + lan.address + ':' + port;
-        qr = await QRCode.toDataURL(url + '/#' + code, { width: 200, margin: 4 });
+        rotateCode();
         lanUrl = url;
         startDiscovery();
       } else if (discoveryUnavailable && Date.now() >= retryDiscoveryAt) startDiscovery();
@@ -332,23 +433,43 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       reconcile();
     }
   }, 400);
-  const close = async () => {
+  const cleanup = setInterval(() => { void transfers.sweep(); }, 60_000);
+  cleanup.unref();
+  let stopped;
+  const close = () => stopped ??= stop();
+  async function stop() {
     closing = true;
     allowedUntil = 0;
     stopMonitor();
     clearInterval(watchdog);
+    clearInterval(cleanup);
     await change;
     stopDiscovery?.(); peers.reset(); await peers.settled();
     await Promise.all([...servers].map(shutdown));
-  };
+    // Socket closure can precede the last asynchronous disk write.
+    await Promise.allSettled([...inFlight]);
+    await transfers.sweep(true);
+    if (storage.clearOnExit && await loadOrClear({ ...storage, closing: true })) {
+      console.warn('Some shared copies could not be cleared. Voisin will retry at startup.');
+    }
+  }
   await change;
+  ready = true;
   return { pcUrl: 'http://127.0.0.1:' + port, get lanUrl() { return lanUrl; }, close };
+}
+
+function reportShutdownError() {
+  console.error('Voisin could not finish closing the sharing folder.');
+  process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const open = process.argv.includes('--open');
   const browse = url => spawn('explorer.exe', [url], { stdio: 'ignore' }).unref();
   start().then(app => {
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+      process.once(signal, () => { void app.close().catch(reportShutdownError); });
+    }
     console.log('Voisin is running at ' + app.pcUrl);
     if (open) browse(app.pcUrl);
   }).catch(async error => {
