@@ -3,10 +3,20 @@
 <body><svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs><symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4-4-4 4 4 4"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="m3 11 17-8-6 18-3-7-8-3Zm8 3 9-11"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol><symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7V5h7l2 3h9v12H3Z"/></symbol><symbol id="i-screen" viewBox="0 0 24 24"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></symbol><symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-5 8-8 10-3-2-8-5-8-10V6Zm-4 9 3 3 5-6"/></symbol><symbol id="i-inbox" viewBox="0 0 24 24"><path d="m3 14 3-9h12l3 9v5H3Zm0 0h6l1 2h4l1-2h6"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol><symbol id="i-code" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h3v3h3v3h-6z"/></symbol><symbol id="i-power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a8 8 0 1 0 10 0"/></symbol><symbol id="i-reply" viewBox="0 0 24 24"><path d="m9 4-6 6 6 6M3 10h10a7 7 0 0 1 7 7v3"/></symbol><symbol id="i-archive" viewBox="0 0 24 24"><path d="M5 8h14v12H5zM3 4h18v4H3zM10 12h4"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol></defs></svg>
 <header><div class="bar"><span class="brand"><i><svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg></i>voisin</span><span class="bar-rule"></span><span class="brand-sub">Local file sharing</span><button id="peer-menu" hidden aria-haspopup="dialog">Pair devices <span id="peer-count">0</span></button><span id="connection">Connecting…</span></div></header>
 <main><div id="notice" role="status"></div>
+<p class="network-scope"><strong>Trusted networks only.</strong> Files travel over unencrypted HTTP. Do not send confidential material. By default every paired device can read new files. A selected session limits access in Voisin, not interception on the network.</p>
 <section id="pairing" hidden class="card pairing"><div class="tile"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg></div><h1>Join a host</h1><p>Enter the eight-digit code shown on the host computer.</p><form><label for="pin">Pairing code</label><input id="pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" required><button>Connect <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></form></section>
 <div id="room" hidden>
 <div class="page-title"><h1>My transfers<span>.</span></h1><p>Send and receive files across your devices.</p></div>
 <div id="arrival" hidden><span role="status" id="arrival-text"></span><button id="arrival-open" class="exchange-action" aria-label="Go to received files" title="Go to received files"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button></div>
+<section class="audience card" aria-label="Sharing access">
+  <div><label for="recipient">New files are visible to</label>
+    <select id="recipient"><option value="">All paired devices</option></select>
+    <small>Compare the session number on both devices. Replies keep the original audience.</small>
+  </div>
+  <div><strong id="my-session"></strong><div id="guests"></div>
+    <small>Disconnect stops active transfers, not bytes already sent. Forget a paired computer too to prevent automatic return.</small>
+  </div>
+</section>
 <div class="columns"><section id="drop" class="hero" aria-label="Send files">
   <div class="hero-content">
     <h2><span class="drop-idle">Drag &amp; drop<br>files here</span><span class="drop-ready">Drop to send</span></h2>
@@ -34,7 +44,7 @@
     <label for="peer-pin" id="peer-label">Pairing code</label>
     <input id="peer-pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="8-digit code" required>
     <label class="favorite-choice"><input id="peer-favorite" type="checkbox"> Save as favorite</label>
-    <small>Pairing lets both computers open each other’s shared files. Favorites stay paired after a restart.</small>
+    <small>Pairing lets both computers open each other’s shared files. Favorites stay paired after a restart. Use a trusted network: traffic is not encrypted.</small>
     <button id="peer-submit">Pair computers</button>
   </form>
   <p id="peer-feedback" role="status"></p>

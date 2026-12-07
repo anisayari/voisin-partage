@@ -113,7 +113,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
     }
   }
 
-  async function transfer(req, token, device, onPC, isAuthorized) {
+  async function transfer(req, token, device, onPC, isAuthorized, recipient) {
     const headers = req.headers;
     const key = headers['x-voisin-transfer'];
     if (!digest.test(key ?? '')) throw bad();
@@ -137,7 +137,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
       await discard(entry).catch(() => undefined);
       throw error(410, 'The partial file expired. Select it again to restart.');
     }
-    if (entry && (entry.exchange !== exchange || entry.name !== name || entry.size !== size)) throw conflict();
+    if (entry && (entry.recipient !== recipient || entry.exchange !== exchange || entry.name !== name || entry.size !== size)) throw conflict();
     if (!entry) {
       if (offset !== 0) throw error(410, 'This transfer expired. Select the file again.');
       const open = [...entries.values()].filter(item => !item.done);
@@ -147,7 +147,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
       const id = randomUUID();
       const temp = path.join(directory, '.part-' + id);
       entry = { id, temp, target: path.join(temp, 'contenu', name), name, exchange, size,
-        device, token, offset: 0, hash: createHash('sha256'), owned: false };
+        device, recipient, token, offset: 0, hash: createHash('sha256'), owned: false };
       entries.set(owner, entry);
     }
     const replay = entry.last && entry.last.offset === offset && entry.last.length === length &&
@@ -178,7 +178,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
         throw error(507, 'Not enough disk space.');
       }
       const { id } = entry;
-      uploads.set(id, { device, name, size, writer: { bytesWritten: offset } });
+      uploads.set(id, { device, recipient, name, size, writer: { bytesWritten: offset } });
       writing = true;
       await writeBlock(entry, offset, data, final);
       entry.hash.update(data);
@@ -192,7 +192,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
       uploads.get(id).writer.bytesWritten = size;
       await verifiedFile(entry.target, size, totalDigest);
       if (!isAuthorized()) throw error(401, 'Pair this device again.');
-      const meta = { id, name, exchange, size, device, sha256: totalDigest,
+      const meta = { id, name, exchange, size, device, recipient, sha256: totalDigest,
         date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
       await commitUpload(directory, entry.temp, meta);
       files.set(id, meta);

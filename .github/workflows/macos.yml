@@ -4,10 +4,11 @@ permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 60
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
@@ -27,7 +28,7 @@ jobs:
           curl -fsS -X POST -H 'X-Voisin: 1' -c /tmp/voisin-cookie http://127.0.0.1:47831/api/pair
           curl -fsS -b /tmp/voisin-cookie http://127.0.0.1:47831/api/state | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const v=JSON.parse(s);if(!v.onPC||v.invitation)process.exit(1)})"
           curl -fsS -X POST -H 'X-Voisin: 1' -b /tmp/voisin-cookie http://127.0.0.1:47831/api/stop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Voisin-macOS
           path: dist/Voisin-macOS.zip

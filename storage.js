@@ -116,6 +116,7 @@ export async function loadOrClear({ directory, safeFilename, clearOnExit, files,
       checkName(meta, id, safeFilename);
       if (typeof meta.date !== 'string' || !Number.isFinite(Date.parse(meta.date)) ||
           (meta.exchange && !uuid.test(meta.exchange)) ||
+        (meta.recipient !== undefined && (typeof meta.recipient !== 'string' || !uuid.test(meta.recipient))) ||
           (meta.sha256 !== undefined && !/^[0-9a-f]{64}$/.test(meta.sha256))) throw new Error('Invalid upload metadata.');
       const target = await storedPath(directory, meta);
       if (!clearOnExit) {

@@ -54,7 +54,8 @@ export async function upload(job, onProgress) {
         'X-Voisin-Total': String(file.size),
         'X-Voisin-Chunk-SHA256': bytesToHex(sha256(bytes)),
       };
-      if (final) headers['X-Voisin-File-SHA256'] = bytesToHex(job.hash.digest());
+      if (job.recipient) headers['X-Voisin-Recipient'] = job.recipient;
+    if (final) headers['X-Voisin-File-SHA256'] = bytesToHex(job.hash.digest());
       job.pending = { bytes, next, headers, final };
     }
     onProgress(job.offset, job.pending.final);

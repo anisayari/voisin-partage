@@ -136,8 +136,25 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     }
     failures.delete(ip);
   }
+  // The display ID never authenticates a request. Only the server-issued
+  // session cookie can select a recipient, never the persistent device cookie.
+  function revokeSession(token) {
+    const session = sessions.get(token);
+    if (!session) return;
+    sessions.delete(token);
+    for (const { req, res } of session.requests) {
+      res.destroy();
+      req.destroy();
+    }
+  }
+  function guestSessions() {
+    return [...sessions].filter(([, s]) => s.device !== 'pc' && s.expires > Date.now());
+  }
   const peers = await createPeers({ folder: pairingDirectory, name: computerName.slice(0, 80), allowed, checkAttempts, checkCode,
-    revoke: key => { for (const [token, session] of sessions) if (session.peer === key) sessions.delete(token); }
+    revoke: key => {
+      for (const [token, session] of sessions) if (session.peer === key) revokeSession(token);
+      rotateCode();
+    }
   });
   let networkMessage = 'Checking the network profile…';
   async function handle(req, res) {
@@ -174,10 +191,10 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         peer = peers.redeem(req.headers['x-voisin-ticket']);
       } else if (!onPC) checkCode(req.socket.remoteAddress, expected => req.headers['x-voisin-code'] === expected);
       const token = randomBytes(32).toString('hex');
-      for (const [key, session] of sessions) if (session.expires <= Date.now()) sessions.delete(key);
+      for (const [key, session] of sessions) if (session.expires <= Date.now()) revokeSession(key);
       const saved = /(?:^|;\s*)voisinDevice=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
       const device = onPC ? 'pc' : (uuid.test(saved || '') ? saved : randomUUID());
-      sessions.set(token, { expires: Date.now() + 86400000, device, peer, delivered: new Set() });
+      sessions.set(token, { id: randomUUID(), requests: new Set(), expires: Date.now() + 86400000, device, peer, delivered: new Set() });
       res.setHeader('Set-Cookie', ['voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400',
         'voisinDevice=' + device + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000']);
       return json({ ok: true });
@@ -186,6 +203,20 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     const session = sessions.get(token);
     if (!(session?.expires > Date.now())) throw fail(401, 'Pair this device with the host computer.');
     const { device } = session;
+    if ((device === 'pc') !== onPC) throw fail(403, 'Use the paired address.');
+    const live = { req, res };
+    session.requests.add(live);
+    res.once('close', () => session.requests.delete(live));
+    const visible = item => onPC || item.recipient === undefined || item.recipient === session.id;
+    if (post && route.startsWith('/api/disconnect/')) {
+      if (!onPC) throw fail(403, 'Only the host can disconnect a session.');
+      const id = route.slice('/api/disconnect/'.length);
+      const target = guestSessions().find(([, s]) => s.id === id);
+      if (!target) throw fail(404, 'Session not found.');
+      revokeSession(target[0]);
+      rotateCode();
+      return json({ disconnected: true });
+    }
     if (post && route.startsWith('/api/peers/')) {
       if (!onPC || device !== 'pc') throw fail(403, 'This action is available only on the host computer.');
       const match = /^\/api\/peers\/([A-Za-z0-9_-]{59})\/(open|favorite|once|forget)$/.exec(route);
@@ -216,23 +247,28 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       } finally { savingPolicy = false; }
     }
     if (get && route === '/api/state') {
-      return json({ onPC, device, networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
+      return json({ onPC, device, sessionId: session.id, guests: onPC ? guestSessions().map(([, s]) => s.id) : [], networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
         invitation: onPC ? await invitation() : null,
         ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
-        uploads: [...uploads.values()].filter(item => item.device !== device).map(({ name, size, writer }) =>
+        uploads: [...uploads.values()].filter(item => visible(item) && item.device !== device).map(({ name, size, writer }) =>
           ({ name, size, loaded: writer.bytesWritten })),
-        files: [...files.values()].sort((a, b) => b.date.localeCompare(a.date))
+        files: [...files.values()].filter(visible).sort((a, b) => b.date.localeCompare(a.date))
           .map(file => ({ ...file, downloaded: session.delivered.has(file.id) })) });
     }
+    const recipient = req.headers['x-voisin-recipient'];
+    const validRecipient = () => recipient === undefined || (uuid.test(recipient) &&
+      (onPC ? guestSessions().some(([, guest]) => guest.id === recipient) : recipient === session.id));
     const isAuthorized = () => !closing && sessions.get(token) === session && session.expires > Date.now() && (onPC || allowed());
+    if (post && (route === '/api/transfer' || route === '/api/files') && !validRecipient())
+      throw fail(403, 'That recipient is unavailable. Select a current session.');
     if (post && route === '/api/transfer') {
-      return json(await transfers.transfer(req, token, device, onPC, isAuthorized));
+      return json(await transfers.transfer(req, token, device, onPC, () => isAuthorized() && validRecipient(), recipient));
     }
     if (post && route.startsWith('/api/remove/')) {
       const id = route.slice('/api/remove/'.length);
       if (!uuid.test(id)) throw fail(400, 'Invalid file ID.');
       const file = files.get(id);
-      if (!file) return json({ removed: id });
+      if (!file || !visible(file)) return json({ removed: id });
       if (!onPC && !session.delivered.has(id)) throw fail(403, 'Download this file before removing it.');
       if (removing.has(id) || [...activeDownloads].some(ids => ids.has(id)))
         throw fail(409, 'This file is in use. Try again when the transfer finishes.');
@@ -266,16 +302,16 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       try {
         const target = path.join(content, name);
         const writer = createWriteStream(target, { flags: 'wx', mode: 0o600 });
-        uploads.set(id, { device, name, size, writer });
+        uploads.set(id, { device, recipient, name, size, writer });
         const hash = createHash('sha256');
         const meter = new Transform({ transform(chunk, enc, done) { hash.update(chunk); done(null, chunk); } });
         await pipeline(req, meter, writer);
         if ((await fs.stat(target)).size !== size) throw fail(400, 'Incomplete transfer.');
-        if (!isAuthorized()) throw fail(401, 'Pair this device again.');
+        if (!isAuthorized() || !validRecipient()) throw fail(401, 'Pair this device again.');
         const sha256 = hash.digest('hex');
         if (req.headers['x-voisin-sha256'] !== undefined && req.headers['x-voisin-sha256'] !== sha256)
           throw fail(422, 'Verification failed.');
-        const meta = { id, name, size, sha256, exchange, device, date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
+        const meta = { id, name, size, sha256, exchange, device, recipient, date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
         await commitUpload(directory, temp, meta);
         files.set(id, meta);
         return json(meta);
@@ -298,8 +334,8 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       const retry = previous && single && req.headers.range && previous.owner === token &&
         previous.key === key && ['partial', 'error'].includes(previous.state);
       if (jobId && (!uuid.test(jobId) || (previous && !retry))) throw fail(400, 'Invalid download.');
-      const selected = single ? [files.get(key)].filter(Boolean)
-        : [...files.values()].filter(f => key === 'all' || (f.exchange || f.id) === key);
+      const selected = single ? [files.get(key)].filter(file => file && visible(file))
+        : [...files.values()].filter(f => visible(f) && (key === 'all' || (f.exchange || f.id) === key));
       if (!selected.length) throw fail(404, single ? 'File not found.' : 'There are no files to download.');
       const ids = new Set(selected.map(file => file.id));
       if (selected.some(file => removing.has(file.id))) throw fail(409, 'A selected file is being removed.');
@@ -337,16 +373,24 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
           ({ stream, size: job.total } = archive(selected, directory));
           name = key === 'all' ? 'Voisin-files.zip' : 'Voisin-exchange.zip';
         }
+        if (!isAuthorized() || res.destroyed) {
+          stream.destroy();
+          throw fail(401, 'Pair this device again.');
+        }
         res.setHeader('Content-Length', job.total);
         res.setHeader('Content-Type', single ? 'application/octet-stream' : 'application/zip');
         res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));
         const meter = new Transform({
-          transform(chunk, enc, done) { hash?.update(chunk); job.loaded += chunk.length; done(null, chunk); },
+          transform(chunk, enc, done) {
+            if (!isAuthorized()) return done(fail(401, 'Pair this device again.'));
+            hash?.update(chunk); job.loaded += chunk.length; done(null, chunk);
+          },
           flush(done) {
             done(hash && hash.digest('hex') !== selected[0].sha256 ? fail(422, 'File integrity check failed.') : null);
           }
         });
         await pipeline(stream, meter, res);
+        if (!isAuthorized()) throw fail(401, 'Pair this device again.');
         if (job.loaded !== job.total) throw fail(500, 'Incomplete download.');
         if (partial) {
           job.state = 'partial';
@@ -409,9 +453,9 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         if (listener) {
           stopDiscovery?.(); stopDiscovery = undefined;
           peers.reset();
+          for (const [key, session] of sessions) if (session.device !== 'pc') revokeSession(key);
           await shutdown(listener); listener = undefined;
           rotateCode();
-          for (const [key, session] of sessions) if (session.device !== 'pc') sessions.delete(key);
         }
       } else if (!listener) {
         listener = await bind(lan.address);
@@ -429,6 +473,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     reconcile();
   });
   const watchdog = setInterval(() => {
+    for (const [key, session] of sessions) if (session.expires <= Date.now()) revokeSession(key);
     if (listener && Date.now() >= allowedUntil) {
       reconcile();
     }
@@ -439,6 +484,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   const close = () => stopped ??= stop();
   async function stop() {
     closing = true;
+    for (const key of sessions.keys()) revokeSession(key);
     allowedUntil = 0;
     stopMonitor();
     clearInterval(watchdog);

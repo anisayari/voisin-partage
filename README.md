@@ -1,5 +1,25 @@
 # Voisin
 
+**Trusted private LAN only. This is not a confidential transfer service.**
+The pairing code and session cookies do not encrypt HTTP. Anyone able to
+intercept traffic may copy the contents or hijack a session. Use an authenticated
+encrypted transport instead for sensitive material.
+
+New exchanges default to all paired devices. Before sending, the host may
+choose the matching guest session number, or a guest may limit an exchange to
+itself and the host. Replies retain that audience. The server checks listings,
+progress, original bytes, range resumes, removal and both ZIP views. An expired
+session cannot regain a restricted share by pairing again: ask the host to send
+it again. The host can always access its own local copies. Do not downgrade
+existing shared folders to older builds that do not understand recipients.
+
+Disconnect ends that session, rotates the invitation and interrupts its HTTP
+streams. Also forget a trusted computer to remove its persistent pairing.
+Bytes already buffered, committed to storage or saved elsewhere cannot be
+recalled. “Sent” describes a complete server response, not a confirmed disk
+save. Verify the destination before removing a copy.
+
+
 Share files between computers and phones on a trusted local network. Windows and macOS hosts discover each other automatically. Pair computers by code, or scan the QR code to join from a phone.
 
 [Download for macOS](https://github.com/anisayari/voisin-partage/releases/latest/download/Voisin-macOS.zip) · [Get the Windows project](https://github.com/anisayari/voisin-partage/archive/refs/heads/main.zip)

@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const pc = location.hostname === '127.0.0.1';
 const notice = text => { $('notice').textContent = text; };
 const batches = [];
-let sending = false, device, groups = new Map(), pickerThread;
+let sending = false, device, groups = new Map(), pickerThread, pickerRecipient;
 let signature, refreshId = 0;
 let read;
 try { read = new Set(JSON.parse(localStorage.getItem('voisin-read') || '[]')); }
@@ -67,7 +67,7 @@ function removeAction(files, label) {
 function configureCleanup(button, files) {
   const downloaded = files.filter(file => file.downloaded);
   button.hidden = !downloaded.length;
-  actionLabel(button, 'Remove downloaded files (' + downloaded.length + ')');
+  actionLabel(button, 'Remove sent copies (' + downloaded.length + ')');
   button.onclick = () => removeFiles(downloaded);
 }
 async function removeFiles(files) {
@@ -109,7 +109,15 @@ function renderThreads() {
     const box = single ? fileInfo(first, title, [source(latest), sizeText(first.size), time].join(' · ')) : details(title, [source(latest), time].join(' · '));
     const actions = element('div', '', 'exchange-tools');
     const reply = iconAction('button', 'reply', 'Reply with files to ' + first.name);
-    reply.onclick = () => choose(id);
+    const audience = first.recipient || '';
+    const mixed = files.some(file => (file.recipient || '') !== audience);
+    box.append(element('small', mixed ? 'Different recipients · start a new exchange to reply' :
+      audience ? 'Host + session ' + audience.slice(0, 8) : 'All paired devices'));
+    reply.disabled = mixed;
+    reply.title = mixed ? 'Choose recipients for a new exchange' :
+      (audience ? 'Reply to host and session ' + audience.slice(0, 8) : 'Reply to all paired devices');
+    reply.setAttribute('aria-label', reply.title);
+    reply.onclick = () => choose(id, audience);
     if (single) actions.append(downloadAction(first));
     actions.append(reply);
     if (single && (pc || first.downloaded)) actions.append(removeAction([first], 'Remove ' + first.name));
@@ -119,7 +127,7 @@ function renderThreads() {
       zip.download = '';
       actions.append(zip);
       const downloaded = files.filter(file => file.downloaded);
-      if (downloaded.length) actions.append(removeAction(downloaded, 'Remove downloaded files in this exchange (' + downloaded.length + ')'));
+      if (downloaded.length) actions.append(removeAction(downloaded, 'Remove sent copies in this exchange (' + downloaded.length + ')'));
     }
     head.append(box, actions);
     row.append(head);
@@ -197,6 +205,37 @@ async function pair(code = '') {
   if (!res.ok) throw new Error((await res.json()).error);
   $('pin').value = ''; notice(''); await refresh();
 }
+let sessionsSignature;
+function updateAudience(data) {
+  const selector = $('recipient');
+  const ids = data.onPC ? data.guests : [data.sessionId];
+  const next = JSON.stringify([data.sessionId, ids]);
+  if (next === sessionsSignature) return;
+  sessionsSignature = next;
+  const previous = selector.value;
+  selector.replaceChildren(new Option('All paired devices', ''));
+  $('my-session').textContent = data.onPC ? 'Guest sessions' : 'Your session: ' + data.sessionId.slice(0, 8);
+  $('guests').replaceChildren();
+  for (const id of ids) {
+    const short = id.slice(0, 8);
+    selector.add(new Option(data.onPC ? 'Host + session ' + short : 'Only this session and the host', id));
+    if (!data.onPC) continue;
+    const disconnect = element('button', 'Disconnect ' + short);
+    disconnect.type = 'button';
+    disconnect.onclick = async () => {
+      try {
+        const response = await fetch('/api/disconnect/' + id, { method: 'POST', headers: { 'X-Voisin': '1' } });
+        if (!response.ok) throw new Error();
+        await refresh();
+      } catch { notice('Disconnect not confirmed. Check the current sessions.'); }
+    };
+    $('guests').append(disconnect);
+  }
+  // Never silently widen a selection when a device disconnects.
+  if (previous && !ids.includes(previous)) selector.add(new Option('Session unavailable · choose again', previous));
+  selector.value = previous;
+}
+
 async function refresh() {
   const id = ++refreshId;
   const res = await fetch('/api/state');
@@ -210,6 +249,7 @@ async function refresh() {
   const data = await res.json();
   if (id !== refreshId) return;
   updatePeers(data);
+  updateAudience(data);
   $('pairing').hidden = true; $('room').hidden = false;
   $('stop').hidden = !data.onPC;
   $('retention-option').hidden = !data.onPC || typeof data.clearOnExit !== 'boolean';
@@ -246,9 +286,9 @@ async function refresh() {
   }
   renderThreads();
 }
-function enqueue(files, exchange = newId()) {
+function enqueue(files, exchange = newId(), recipient = $('recipient').value) {
   if (!files.length) return;
-  return runBatch(files.map(file => ({ file, exchange })));
+  return runBatch(files.map(file => ({ file, exchange, recipient })));
 }
 
 function reportFailure(job, error) {
@@ -298,9 +338,9 @@ async function runBatch(batch) {
   } finally { sending = false; }
 }
 
-function choose(id) { pickerThread = id; $('picker').click(); }
+function choose(id, recipient = $('recipient').value) { pickerThread = id; pickerRecipient = recipient; $('picker').click(); }
 $('choose').onclick = () => choose();
-$('picker').onchange = e => { enqueue([...e.target.files], pickerThread); e.target.value = ''; };
+$('picker').onchange = e => { enqueue([...e.target.files], pickerThread, pickerRecipient); e.target.value = ''; };
 const dropZone = $('drop');
 const dropHint = $('drop-hint');
 const idleHint = dropHint.textContent;
@@ -374,7 +414,7 @@ document.addEventListener('click', event => {
         return;
       }
       const done = job.state === 'done';
-      paint((done ? 'Delivered to browser · ' : 'Downloading · ') + title, job.loaded, job.total, done);
+      paint((done ? 'Sent · check the saved file on your device · ' : 'Downloading · ') + title, job.loaded, job.total, done);
       if (!done) return setTimeout(poll, 350);
       setTimeout(() => { row.remove(); syncActivity(); }, 15000);
     } catch { row.replaceChildren(element('p', 'Download interrupted · ' + title)); syncActivity(); }

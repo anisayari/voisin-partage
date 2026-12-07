@@ -108,3 +108,10 @@ dialog{width:min(540px,94vw);max-height:85dvh;color:inherit;padding:24px}dialog:
   .hero .art { display: none; }
   .actions { grid-template-columns: minmax(0, 1fr); }
 }
+.network-scope{font-size:.92rem;color:#514763;max-width:85ch;margin:1rem 0}
+.audience{display:flex;flex-wrap:wrap;gap:1rem 2rem;padding:1rem 1.25rem;margin-bottom:1rem}
+.audience>div{flex:1 1 17rem;min-width:0}
+.audience label,.audience small{display:block}
+.audience select{display:block;max-width:100%;margin:.35rem 0;padding:.6rem;border:1px solid #867c98;border-radius:.5rem;background:white;color:inherit;font:inherit}
+.audience small{color:var(--muted);margin-top:.25rem}
+.audience button{margin:.25rem .25rem .25rem 0;padding:.5rem .75rem}
