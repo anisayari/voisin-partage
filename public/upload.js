@@ -47,6 +47,7 @@ export async function upload(job, onProgress) {
       const final = next === file.size;
       const headers = {
         'X-Voisin': '1',
+        'X-Voisin-Session': job.session,
         'X-Voisin-Transfer': job.key,
         'X-Voisin-Name': encodeURIComponent(file.name),
         'X-Voisin-Exchange': exchange,

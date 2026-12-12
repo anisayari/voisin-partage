@@ -285,6 +285,12 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     if (post && (route === '/api/transfer' || route === '/api/files') && !validRecipient())
       throw fail(403, 'That recipient is unavailable. Select a current session.');
     if (post && route === '/api/transfer') {
+      // Another tab can replace the cookie while a block is queued or being
+      // retried. Never turn a replay into a new transfer in that session.
+      // Older senders do not include this additional precondition.
+      const selectedSession = req.headers['x-voisin-session'];
+      if (selectedSession !== undefined && selectedSession !== session.id)
+        throw fail(409, 'The sending session changed. Check the recipient and select the file again.');
       return json(await transfers.transfer(req, token, device, onPC, () => isAuthorized() && validRecipient(), recipient));
     }
     if (post && route.startsWith('/api/remove/')) {

@@ -4,10 +4,12 @@ const pc = location.hostname === '127.0.0.1';
 const notice = text => { $('notice').textContent = text; };
 const batches = [];
 let sending = false, device, groups = new Map(), pickerThread, pickerRecipient;
+let session, pickerSession;
 let signature, refreshId = 0;
 let recipients = new Set();
 const available = id => !id || recipients.has(id);
 const unavailableMessage = 'Session unavailable. Choose another recipient before sending.';
+const changedMessage = 'The sending session changed. Check the recipient and select the file again.';
 let read;
 try { read = new Set(JSON.parse(localStorage.getItem('voisin-read') || '[]')); }
 catch { read = new Set(); }
@@ -202,6 +204,7 @@ function meter(label, loaded, total, done = false) {
   return wrap;
 }
 function showPairing() {
+  session = undefined;
   updatePeers({ onPC: false });
   $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Local file sharing';
 }
@@ -227,6 +230,7 @@ function updateSendButton() {
 }
 $('recipient').onchange = updateSendButton;
 function updateAudience(data) {
+  session = data.sessionId;
   const selector = $('recipient');
   const ids = data.onPC ? data.guests : [data.sessionId];
   const next = JSON.stringify([data.sessionId, ids]);
@@ -312,10 +316,11 @@ async function refresh() {
   }
   renderThreads();
 }
-function enqueue(files, exchange = newId(), recipient = $('recipient').value) {
+function enqueue(files, exchange = newId(), recipient = $('recipient').value, selected = session) {
   if (!files.length) return;
+  if (!selected || selected !== session) return notice(changedMessage);
   if (!available(recipient)) return notice(unavailableMessage);
-  return runBatch(files.map(file => ({ file, exchange, recipient })));
+  return runBatch(files.map(file => ({ file, exchange, recipient, session: selected })));
 }
 
 function reportFailure(job, error) {
@@ -352,6 +357,8 @@ async function runBatch(batch) {
         };
         update(job.offset || 0);
         try {
+          if (job.session !== session) throw new Error(changedMessage);
+          if (!available(job.recipient)) throw new Error(unavailableMessage);
           const { upload } = await import('./upload.js');
           await upload(job, update);
           success++;
@@ -365,9 +372,14 @@ async function runBatch(batch) {
   } finally { sending = false; }
 }
 
-function choose(id, recipient = $('recipient').value) { pickerThread = id; pickerRecipient = recipient; $('picker').click(); }
+function choose(id, recipient = $('recipient').value) {
+  pickerThread = id;
+  pickerRecipient = recipient;
+  pickerSession = session;
+  $('picker').click();
+}
 $('choose').onclick = () => choose();
-$('picker').onchange = e => { enqueue([...e.target.files], pickerThread, pickerRecipient); e.target.value = ''; };
+$('picker').onchange = e => { enqueue([...e.target.files], pickerThread, pickerRecipient, pickerSession); e.target.value = ''; };
 const dropZone = $('drop');
 const dropHint = $('drop-hint');
 const idleHint = dropHint.textContent;

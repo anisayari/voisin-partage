@@ -173,3 +173,30 @@ test('a replaced directory cannot expose a file or trick removal into following 
     assert.equal(await fs.readFile(secret, 'utf8'), 'test');
   } finally { await fs.unlink(current); }
 });
+
+test('a lost final receipt cannot cross a change of sending session', async t => {
+  const { task, app, guest, join } = await fixture(t);
+  const bytes = Buffer.from('sent once');
+  const block = task(bytes);
+  const stateOf = async headers => (await fetch(app.lanUrl + '/api/state', { headers })).json();
+  const selected = { 'X-Voisin-Session': (await stateOf(guest)).sessionId };
+  const sent = await block(0, bytes, guest, selected);
+  const receipt = await sent.json();
+  assert.equal(receipt.done, true);
+  assert.deepEqual(await (await block(0, bytes, guest, selected)).json(), receipt);
+
+  // A guest can be paired again in a second tab while this one is retrying.
+  const next = await join();
+  const current = () => stateOf(next);
+  const id = (await current()).sessionId;
+  assert.notEqual(id, selected['X-Voisin-Session']);
+  const stale = await block(0, bytes, next, selected);
+  assert.equal(stale.status, 409);
+  assert.deepEqual((await current()).files.map(file => file.id), [receipt.id]);
+
+  // A deliberately selected new transfer works, including an empty file.
+  const empty = Buffer.alloc(0);
+  const fresh = await task(empty)(0, empty, next, { 'X-Voisin-Session': id });
+  assert.equal((await fresh.json()).sha256, sha(empty));
+  assert.equal((await current()).files.length, 2);
+});
