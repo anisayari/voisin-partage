@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
@@ -46,7 +46,7 @@ test('ZIP sequences stay unique for large camera batches', () => {
 });
 
 test('streamed ZIP preserves each file and its announced byte count', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'voisin-filenames-'));
+  const directory = await mkdtemp(path.join(await realpath(os.tmpdir()), 'voisin-filenames-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const items = files(['trip.txt', 'TRIP.txt', 'trip (2).txt']);
   for (const [index, file] of items.entries()) {
