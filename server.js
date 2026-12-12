@@ -84,7 +84,9 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork,
   pairingDirectory = process.env.VOISIN_CONFIG_DIR || path.join(os.homedir(), '.voisin'),
   computerName = os.hostname(), discoverPeers = discover, now = Date.now } = {}) {
-  const lan = await selectInterface(address);
+  // At login the default route may not exist yet. Only a pinned IP needs
+  // validation up front; otherwise select the interface on a trusted probe.
+  let lan = address ? await selectInterface(address) : undefined;
   const newCode = () => String(randomInt(100000000)).padStart(8, '0');
   let code = newCode();
   let expiresAt = 0, previousCode = '';
@@ -99,7 +101,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   const uploadPath = path.resolve(directory);
   directory = await fs.realpath(directory);
   const storage = { directory, files, safeFilename, clearOnExit: await clearOnExitFor(pairingDirectory, uploadPath) };
-  const transfers = createTransfers({ ...storage, uploads, now });
+  const transfers = createTransfers({ ...storage, now });
   let ready = false, closing = false, cleanupSkipped = 0, savingPolicy = false;
   let lanUrl;
   let qr;
@@ -142,6 +144,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     const session = sessions.get(token);
     if (!session) return;
     sessions.delete(token);
+    transfers.revoke(token, session.id);
     for (const { req, res } of session.requests) {
       res.destroy();
       req.destroy();
@@ -161,7 +164,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     if (!ready || closing) throw fail(503, 'Sharing is not available yet.');
     const onPC = req.socket.localAddress === '127.0.0.1';
     const host = req.socket.localAddress + ':' + req.socket.localPort;
-    if (req.headers.host !== host || (!onPC && (Date.now() >= allowedUntil ||
+    if (req.headers.host !== host || (!onPC && (!allowed() ||
         (ipNumber(req.socket.remoteAddress) & ipNumber(lan.netmask)) !== (ipNumber(lan.address) & ipNumber(lan.netmask)))))
       throw fail(403, 'Network sharing is paused.');
     const route = req.url;
@@ -246,12 +249,16 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         return json({ clearOnExit: storage.clearOnExit });
       } finally { savingPolicy = false; }
     }
+    if (get && route === '/api/tray') {
+      if (!onPC) throw fail(403, 'Only the host can use the desktop menu.');
+      return json({ invitation: await invitation() });
+    }
     if (get && route === '/api/state') {
       return json({ onPC, device, sessionId: session.id, guests: onPC ? guestSessions().map(([, s]) => s.id) : [], networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
         invitation: onPC ? await invitation() : null,
         ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
-        uploads: [...uploads.values()].filter(item => visible(item) && item.device !== device).map(({ name, size, writer }) =>
-          ({ name, size, loaded: writer.bytesWritten })),
+        uploads: [...uploads.values(), ...transfers.receiving()].filter(item => visible(item) && item.device !== device)
+          .map(({ name, size, loaded, writer }) => ({ name, size, loaded: writer?.bytesWritten ?? loaded })),
         files: [...files.values()].filter(visible).sort((a, b) => b.date.localeCompare(a.date))
           .map(file => ({ ...file, downloaded: session.delivered.has(file.id) })) });
     }
@@ -446,31 +453,42 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
     stopDiscovery = discoverPeers({ lan, allowed, beacon: () => peers.beacon(port), receive: peers.receive,
       unavailable: () => { discoveryUnavailable = true; retryDiscoveryAt = Date.now() + 10000; } });
   }
-  const reconcile = () => {
+  let latestProbe;
+  const reconcile = probe => {
     change = change.then(async () => {
-      if (closing || Date.now() >= allowedUntil) {
+      if (listener && !allowed()) {
         lanUrl = undefined;
-        if (listener) {
-          stopDiscovery?.(); stopDiscovery = undefined;
-          peers.reset();
-          for (const [key, session] of sessions) if (session.device !== 'pc') revokeSession(key);
-          await shutdown(listener); listener = undefined;
-          rotateCode();
-        }
-      } else if (!listener) {
-        listener = await bind(lan.address);
-        const url = 'http://' + lan.address + ':' + port;
+        stopDiscovery?.(); stopDiscovery = undefined;
+        peers.reset();
+        for (const [key, session] of sessions) if (session.device !== 'pc') revokeSession(key);
+        await shutdown(listener); listener = undefined;
         rotateCode();
-        lanUrl = url;
+      }
+      if (closing || !probe || probe !== latestProbe || !probe.ips.length) return;
+      if (!listener) {
+        if (!address) lan = await selectInterface();
+        const current = () => !closing && probe === latestProbe && Date.now() < probe.until;
+        if (!current() || !lan || !probe.ips.includes(lan.address)) return;
+        listener = await bind(lan.address);
+        if (!current()) {
+          await shutdown(listener); listener = undefined;
+          return;
+        }
+        rotateCode();
+        allowedUntil = probe.until;
+        lanUrl = 'http://' + lan.address + ':' + port;
         startDiscovery();
       } else if (discoveryUnavailable && Date.now() >= retryDiscoveryAt) startDiscovery();
-    }).catch(() => { networkMessage = 'Network interface unavailable. Restart sharing.'; });
+    }).catch(() => { networkMessage = 'Network interface unavailable. Retrying…'; });
   };
   const stopMonitor = monitor((ips, message) => {
     if (closing) return;
-    allowedUntil = lan && Array.isArray(ips) && ips.includes(lan.address) ? Date.now() + 6500 : 0;
+    latestProbe = { ips: Array.isArray(ips) ? ips : [], until: Date.now() + 6500 };
+    // A public or stale probe must revoke the old sessions even if a private
+    // report arrives before the queued shutdown has had a chance to run.
+    allowedUntil = allowed() && latestProbe.ips.includes(lan.address) ? latestProbe.until : 0;
     networkMessage = message;
-    reconcile();
+    reconcile(latestProbe);
   });
   const watchdog = setInterval(() => {
     for (const [key, session] of sessions) if (session.expires <= Date.now()) revokeSession(key);

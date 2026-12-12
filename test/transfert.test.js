@@ -109,6 +109,50 @@ test('pairs devices and preserves binary files, duplicate names and uploads acro
   assert.deepEqual(new Set(restored.files.map(file => file.id)), new Set([a.id, b.id]));
 });
 
+async function waitUntil(check) {
+  for (let i = 0; i < 80; i++) { if (await check()) return; await delay(25); }
+  assert.fail('Network transition was not observed.');
+}
+
+test('login before DHCP, stale probes and rapid network changes keep the same host alive', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-login-'));
+  const ip = '127.0.0.2';
+  const lan = { address: ip, netmask: '255.0.0.0' };
+  let report, resolveSelection, discoveries = 0;
+  let select = () => undefined;
+  const app = await startServer({
+    directory, pairingDirectory: path.join(directory, '.test-config'), port: 0,
+    selectInterface: () => select(),
+    monitor(notify) { report = notify; notify([ip], 'Starting'); return () => {}; },
+    discoverPeers() { discoveries++; return () => {}; },
+  });
+  t.after(async () => { await app.close(); await fs.rm(directory, { recursive: true, force: true }); });
+  const host = { cookie: await pair(app.pcUrl) };
+  const tray = async () => (await fetch(app.pcUrl + '/api/tray', { headers: host })).json();
+  assert.deepEqual(await tray(), { invitation: null });
+  select = () => new Promise(resolve => { resolveSelection = resolve; });
+  report([ip], 'Private');
+  await waitUntil(() => resolveSelection);
+  report([], 'Public');
+  resolveSelection(lan);
+  select = () => lan;
+  report(['192.168.10.8'], 'Other network');
+  await delay(50);
+  assert.equal(discoveries, 0);
+  assert.equal(app.lanUrl, undefined);
+  report([ip], 'Private');
+  await waitUntil(() => app.lanUrl);
+  const first = await tray();
+  assert.deepEqual(Object.keys(first), ['invitation']);
+  const guest = { cookie: await pair(app.lanUrl, first.invitation.code) };
+  assert.equal((await fetch(app.lanUrl + '/api/tray', { headers: guest })).status, 403);
+  report([], 'Public');
+  report([ip], 'Private');
+  await waitUntil(() => discoveries === 2);
+  assert.equal((await fetch(app.lanUrl + '/api/state', { headers: guest })).status, 401);
+  assert.equal((await tray()).invitation.url, app.lanUrl);
+});
+
 test('closes an active transfer and revokes the remote session when the network becomes public', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-reseau-'));
   let report;
@@ -122,10 +166,6 @@ test('closes an active transfer and revokes the remote session when the network 
   assert.equal((await state()).invitation, null);
   const lan = app.pcUrl.replace('127.0.0.1', ip);
   await assert.rejects(fetch(lan));
-  const waitUntil = async check => {
-    for (let i = 0; i < 80; i++) { if (await check()) return; await delay(25); }
-    assert.fail('Network transition was not observed.');
-  };
   report([ip], 'Privé');
   await waitUntil(() => app.lanUrl);
   const cookie = await pair(lan, (await state()).invitation.code);

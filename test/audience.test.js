@@ -64,6 +64,8 @@ test('recipient is a session, not a device label; revoke interrupts its ZIP only
     'X-Voisin-Offset': '0', 'X-Voisin-Total': '2', 'X-Voisin-Chunk-Sha256': sha('x'),
   };
   assert.equal((await post(lan + '/api/transfer', part, 'x')).status, 200);
+  assert.deepEqual((await state(pc, host)).uploads, [{ name: 'reply.txt', size: 2, loaded: 1 }]);
+  assert.deepEqual((await state(lan, b)).uploads, []);
   const last = { ...part, 'X-Voisin-Offset': '1', 'X-Voisin-File-Sha256': sha('xx') };
   const wider = { ...last };
   delete wider['X-Voisin-Recipient'];
@@ -77,7 +79,10 @@ test('recipient is a session, not a device label; revoke interrupts its ZIP only
   t.after(() => stalled.destroy());
   assert.equal(stalled.statusCode, 200);
   assert.equal((await post(pc + '/api/remove/' + secret.id, host)).status, 409);
+  assert.equal((await post(lan + '/api/transfer', { ...part, 'X-Voisin-Transfer': sha('unfinished') }, 'x')).status, 200);
+  assert.equal((await state(pc, host)).uploads.length, 1);
   assert.equal((await post(pc + '/api/disconnect/' + sessionId, host)).status, 200);
+  assert.deepEqual((await state(pc, host)).uploads, []);
   await assert.rejects(async () => { for await (const chunk of stalled) assert.ok(chunk.length); });
   assert.equal((await read(lan + '/f/' + secret.id, { ...a, range: 'bytes=1-' })).status, 401);
   assert.equal(await (await read(lan + '/f/' + shared.id, b)).text(), 'public');

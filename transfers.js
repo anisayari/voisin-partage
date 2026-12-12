@@ -95,9 +95,27 @@ async function writeBlock(entry, offset, data, final) {
   } finally { await file.close(); }
 }
 
-export function createTransfers({ directory, files, uploads, safeFilename, now = Date.now }) {
+export function createTransfers({ directory, files, safeFilename, now = Date.now }) {
   const entries = new Map();
   let active = 0;
+
+  // Keep the last acknowledged offset visible between HTTP blocks. A paused
+  // transfer stops showing as active long before its resume window expires.
+  function receiving() {
+    const result = [];
+    for (const entry of entries.values()) {
+      if (entry.done || entry.revoked || (!entry.busy && now() - entry.updated >= 15_000)) continue;
+      const { name, size, device, recipient, offset } = entry;
+      result.push({ name, size, device, recipient, loaded: offset });
+    }
+    return result;
+  }
+
+  function revoke(token, sessionId) {
+    for (const entry of entries.values()) {
+      if (entry.token === token || entry.recipient === sessionId) entry.revoked = true;
+    }
+  }
 
   async function discard(entry) {
     if (entry.done || !entry.owned) return;
@@ -107,7 +125,7 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
 
   async function sweep(all = false) {
     for (const [key, entry] of entries) {
-      if (entry.busy || (!all && now() - entry.updated < ttl)) continue;
+      if (entry.busy || (!all && !entry.revoked && now() - entry.updated < ttl)) continue;
       entries.delete(key);
       await discard(entry).catch(() => undefined);
     }
@@ -178,7 +196,6 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
         throw error(507, 'Not enough disk space.');
       }
       const { id } = entry;
-      uploads.set(id, { device, recipient, name, size, writer: { bytesWritten: offset } });
       writing = true;
       await writeBlock(entry, offset, data, final);
       entry.hash.update(data);
@@ -189,7 +206,6 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
 
       // Bind the receipt to both the sender's digest and the file actually on disk.
       if (entry.hash.digest('hex') !== totalDigest) throw invalid();
-      uploads.get(id).writer.bytesWritten = size;
       await verifiedFile(entry.target, size, totalDigest);
       if (!isAuthorized()) throw error(401, 'Pair this device again.');
       const meta = { id, name, exchange, size, device, recipient, sha256: totalDigest,
@@ -213,11 +229,10 @@ export function createTransfers({ directory, files, uploads, safeFilename, now =
       }
       throw cause;
     } finally {
-      uploads.delete(entry.id);
       entry.busy = false;
       entry.updated = now();
       active--;
     }
   }
-  return { transfer, sweep };
+  return { transfer, sweep, receiving, revoke };
 }

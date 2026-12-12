@@ -5,6 +5,9 @@ const notice = text => { $('notice').textContent = text; };
 const batches = [];
 let sending = false, device, groups = new Map(), pickerThread, pickerRecipient;
 let signature, refreshId = 0;
+let recipients = new Set();
+const available = id => !id || recipients.has(id);
+const unavailableMessage = 'Session unavailable. Choose another recipient before sending.';
 let read;
 try { read = new Set(JSON.parse(localStorage.getItem('voisin-read') || '[]')); }
 catch { read = new Set(); }
@@ -112,9 +115,11 @@ function renderThreads() {
     const audience = first.recipient || '';
     const mixed = files.some(file => (file.recipient || '') !== audience);
     box.append(element('small', mixed ? 'Different recipients · start a new exchange to reply' :
+      !available(audience) ? 'Session ' + audience.slice(0, 8) + ' disconnected · host only' :
       audience ? 'Host + session ' + audience.slice(0, 8) : 'All paired devices'));
-    reply.disabled = mixed;
+    reply.disabled = mixed || !available(audience);
     reply.title = mixed ? 'Choose recipients for a new exchange' :
+      !available(audience) ? 'Session disconnected. Start a new exchange.' :
       (audience ? 'Reply to host and session ' + audience.slice(0, 8) : 'Reply to all paired devices');
     reply.setAttribute('aria-label', reply.title);
     reply.onclick = () => choose(id, audience);
@@ -200,18 +205,34 @@ function showPairing() {
   updatePeers({ onPC: false });
   $('room').hidden = true; $('pairing').hidden = false; $('connection').textContent = 'Local file sharing';
 }
+function interrupted() {
+  $('connection').textContent = 'Connection interrupted';
+  updatePeers({ onPC: pc, discovery: 'paused' });
+  if (!pc) return;
+  $('invite').hidden = true;
+  $('digits').textContent = ''; $('qr').removeAttribute('src'); $('address').textContent = '';
+  $('network').hidden = false;
+  $('network-message').textContent = 'Waiting for Voisin to reconnect…';
+}
 async function pair(code = '') {
   const res = await fetch('/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': code } });
   if (!res.ok) throw new Error((await res.json()).error);
   $('pin').value = ''; notice(''); await refresh();
 }
 let sessionsSignature;
+function updateSendButton() {
+  const unavailable = !available($('recipient').value);
+  $('choose').disabled = unavailable;
+  $('recipient-warning').hidden = !unavailable;
+}
+$('recipient').onchange = updateSendButton;
 function updateAudience(data) {
   const selector = $('recipient');
   const ids = data.onPC ? data.guests : [data.sessionId];
   const next = JSON.stringify([data.sessionId, ids]);
   if (next === sessionsSignature) return;
   sessionsSignature = next;
+  recipients = new Set(ids);
   const previous = selector.value;
   selector.replaceChildren(new Option('All paired devices', ''));
   $('my-session').textContent = data.onPC ? 'Guest sessions' : 'Your session: ' + data.sessionId.slice(0, 8);
@@ -232,8 +253,13 @@ function updateAudience(data) {
     $('guests').append(disconnect);
   }
   // Never silently widen a selection when a device disconnects.
-  if (previous && !ids.includes(previous)) selector.add(new Option('Session unavailable · choose again', previous));
+  if (!available(previous)) {
+    const option = new Option('Session unavailable', previous);
+    option.disabled = true;
+    selector.add(option);
+  }
   selector.value = previous;
+  updateSendButton();
 }
 
 async function refresh() {
@@ -271,7 +297,7 @@ async function refresh() {
   } else { $('digits').textContent = ''; $('qr').removeAttribute('src'); $('address').textContent = ''; }
   $('incoming').replaceChildren(...(data.uploads || []).map(u => meter('Receiving · ' + u.name, u.loaded, u.size)));
   syncActivity();
-  const next = JSON.stringify([data.device, data.files]);
+  const next = JSON.stringify([data.device, sessionsSignature, data.files]);
   if (signature === next) return;
   signature = next; device = data.device; groups = new Map();
   if (data.clearOnExit && read.size) {
@@ -288,6 +314,7 @@ async function refresh() {
 }
 function enqueue(files, exchange = newId(), recipient = $('recipient').value) {
   if (!files.length) return;
+  if (!available(recipient)) return notice(unavailableMessage);
   return runBatch(files.map(file => ({ file, exchange, recipient })));
 }
 
@@ -355,6 +382,10 @@ function resetDropZone() {
 function showDropTarget(event) {
   if (!hasFiles(event)) return;
   event.preventDefault();
+  if ($('choose').disabled) {
+    event.dataTransfer.dropEffect = 'none';
+    return resetDropZone();
+  }
   event.dataTransfer.dropEffect = 'copy';
   dragDepth = Math.max(1, dragDepth);
   dropZone.classList.add('drag');
@@ -457,6 +488,7 @@ $('stop').onclick = async () => {
 document.querySelector('form').onsubmit = event => {
   event.preventDefault(); pair($('pin').value).catch(error => notice(error.message));
 };
+let waitingForHost = false;
 const code = location.hash.slice(1);
 if (code) history.replaceState(null, '', location.pathname);
 try {
@@ -467,10 +499,13 @@ try {
   } else if (!pc && /^\d{8}$/.test(code)) await pair(code);
   else await refresh();
 }
-catch (error) { showPairing(); notice(error.message); }
+catch (error) {
+  if (pc) { waitingForHost = true; interrupted(); }
+  else { showPairing(); notice(error.message); }
+}
 async function tick() {
-  if (!document.hidden && !$('room').hidden) {
-    try { await refresh(); } catch { $('connection').textContent = 'Connection interrupted'; updatePeers({ onPC: pc, discovery: 'paused' }); }
+  if (!document.hidden && (waitingForHost || !$('room').hidden)) {
+    try { await refresh(); waitingForHost = false; } catch { interrupted(); }
   }
   setTimeout(tick, 1200);
 }

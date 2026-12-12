@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -15,6 +14,8 @@ class Voisin : ApplicationContext {
     const string Home = "http://127.0.0.1:47831";
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string AppKey = @"Software\VoisinPartage";
+    static readonly string LoginShortcut = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Voisin Partage.lnk");
     readonly NotifyIcon icon = new NotifyIcon();
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly CookieContainer cookies = new CookieContainer();
@@ -25,10 +26,36 @@ class Voisin : ApplicationContext {
     Form qrWindow;
     string lastCode;
 
-    [STAThread] static void Main() {
+    static bool LaunchAtLogin() {
+        return File.Exists(LoginShortcut) ||
+            Registry.GetValue(@"HKEY_CURRENT_USER\" + RunKey, "VoisinPartage", null) != null;
+    }
+    static void SetLogin(bool enabled) {
+        if (enabled) {
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+            dynamic link = shell.CreateShortcut(LoginShortcut);
+            link.TargetPath = Application.ExecutablePath;
+            link.WorkingDirectory = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+            link.Arguments = "--login";
+            link.Save();
+        } else File.Delete(LoginShortcut);
+        // Retire the older Run entry only once its replacement is saved.
+        using (var key = Registry.CurrentUser.OpenSubKey(RunKey, true)) {
+            if (key != null) key.DeleteValue("VoisinPartage", false);
+        }
+    }
+    [STAThread] static void Main(string[] args) {
+        if (Array.IndexOf(args, "--enable-login") >= 0) {
+            try { SetLogin(true); }
+            catch (Exception) { Environment.ExitCode = 1; }
+            return;
+        }
         bool first;
         using (var mutex = new Mutex(true, @"Local\VoisinPartageMenu", out first)) {
-            if (!first) { Process.Start(Home); return; }
+            if (!first) {
+                if (Array.IndexOf(args, "--login") < 0) Process.Start(Home);
+                return;
+            }
             Application.EnableVisualStyles();
             Application.Run(new Voisin());
         }
@@ -46,10 +73,8 @@ class Voisin : ApplicationContext {
         menu.Items.Add(new ToolStripSeparator());
         toggle = Item("Turn on Voisin", async (s,e) => await SetActive(!active));
         login = Item("Launch at login", (s,e) => {
-            using (var key = Registry.CurrentUser.CreateSubKey(RunKey)) {
-                if (key.GetValue("VoisinPartage") != null) key.DeleteValue("VoisinPartage");
-                else key.SetValue("VoisinPartage", "\"" + Application.ExecutablePath + "\"");
-            }
+            try { SetLogin(!LaunchAtLogin()); }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Voisin"); }
             DrawMenu();
         });
         Item("Windows network settings", (s,e) => Process.Start("ms-settings:network-status"));
@@ -99,13 +124,13 @@ class Voisin : ApplicationContext {
         updating = true;
         try {
             Dictionary<string, object> state = null;
-            try { state = await Api("state"); }
+            try { state = await Api("tray"); }
             catch (WebException e) {
                 var res = e.Response as HttpWebResponse;
                 if (res == null || res.StatusCode != HttpStatusCode.Unauthorized) throw;
                 res.Dispose();
             }
-            if (state == null) { await Api("pair", true); state = await Api("state"); }
+            if (state == null) { await Api("pair", true); state = await Api("tray"); }
             active = true; invitation = state["invitation"] as Dictionary<string, object>;
         } catch { active = false; invitation = null; }
         finally { updating = false; DrawMenu(); }
@@ -114,7 +139,7 @@ class Voisin : ApplicationContext {
         title.Text = !active ? "Voisin · Off" : invitation == null ? "Voisin · This computer only" : "Voisin · Sharing is on";
         toggle.Text = active ? "Turn off Voisin" : "Turn on Voisin";
         web.Enabled = active; qr.Enabled = invitation != null;
-        login.Checked = Registry.GetValue(@"HKEY_CURRENT_USER\" + RunKey, "VoisinPartage", null) != null;
+        login.Checked = LaunchAtLogin();
         if (qrWindow != null && (invitation == null || lastCode != (string)invitation["code"])) qrWindow.Close();
     }
     async Task<bool> Stop() {

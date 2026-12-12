@@ -53,6 +53,21 @@ async function fixture(t) {
   return { app, directory, state, host, code, join, pair, guest, task, tick: ms => { now += ms; } };
 }
 
+test('block progress survives polling between blocks, fades when idle and resumes', async t => {
+  const { task, state, tick } = await fixture(t);
+  const send = task(Buffer.from('abcdef'));
+  const progress = async () => (await state()).uploads;
+  assert.equal((await send(0, Buffer.from('ab'))).status, 200);
+  tick(2500);
+  assert.deepEqual(await progress(), [{ name: 'report.bin', size: 6, loaded: 2 }]);
+  tick(15000);
+  assert.deepEqual(await progress(), []);
+  assert.equal((await send(2, Buffer.from('cd'))).status, 200);
+  assert.equal((await progress())[0].loaded, 4);
+  assert.equal((await send(4, Buffer.from('ef'))).status, 200);
+  assert.deepEqual(await progress(), []);
+});
+
 test('two sessions, interrupted transfer, replay, last acknowledgement lost and verified download', async t => {
   const { app, state, directory, join, task, host } = await fixture(t);
   const bytes = randomBytes(85000);

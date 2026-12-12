@@ -1,3 +1,4 @@
+param([switch]$LaunchAtLogin)
 $ErrorActionPreference = 'Stop'
 $rootDir = Split-Path $PSScriptRoot -Parent
 $buildDir = Join-Path $rootDir 'dist'
@@ -15,4 +16,10 @@ $link = $shell.CreateShortcut($shortcut)
 $link.TargetPath = $exe
 $link.WorkingDirectory = $rootDir
 $link.Save()
-Start-Process -FilePath $exe -WindowStyle Hidden
+if ($LaunchAtLogin) {
+    $setup = Start-Process -FilePath $exe -ArgumentList '--enable-login' -Wait -PassThru -WindowStyle Hidden
+    if ($setup.ExitCode -ne 0) { throw 'Could not set up launch at login.' }
+    Start-Process -FilePath (Join-Path ([Environment]::GetFolderPath('Startup')) 'Voisin Partage.lnk') -WindowStyle Hidden
+} else {
+    Start-Process -FilePath $exe -WindowStyle Hidden
+}

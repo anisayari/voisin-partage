@@ -136,8 +136,8 @@ test('a completed block upload, a paused upload and a live request all close cle
   stalled.on('error', () => {});
   stalled.write(Buffer.alloc(1024));
   try {
-    for (let i = 0; i < 80 && !(await host.state()).uploads.length; i++) await wait(15);
-    assert.equal((await host.state()).uploads.length, 1);
+    for (let i = 0; i < 80 && (await host.state()).uploads.length < 2; i++) await wait(15);
+    assert.deepEqual((await host.state()).uploads.map(u => u.name).sort(), ['part.bin', 'stalled.bin']);
     await app.close();
     assert.deepEqual(await fs.readdir(directory), []);
   } finally { stalled.destroy(); }

@@ -115,3 +115,5 @@ dialog{width:min(540px,94vw);max-height:85dvh;color:inherit;padding:24px}dialog:
 .audience select{display:block;max-width:100%;margin:.35rem 0;padding:.6rem;border:1px solid #867c98;border-radius:.5rem;background:white;color:inherit;font:inherit}
 .audience small{color:var(--muted);margin-top:.25rem}
 .audience button{margin:.25rem .25rem .25rem 0;padding:.5rem .75rem}
+#recipient-warning{color:#982e34;font-weight:600}
+#choose:disabled,.exchange-action:disabled{opacity:.5;cursor:not-allowed}

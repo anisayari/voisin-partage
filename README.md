@@ -74,12 +74,14 @@ The walkthrough uses two isolated browser sessions and sample files. The pairing
 
 Both desktop menus can show the QR code, open the web interface, turn sharing on or off, and toggle **Launch at login**. Login launch is off by default. After setup, local transfers work offline. The macOS app is ad-hoc signed and has not been notarized by Apple.
 
+On Windows, after installing dependencies you can also run `powershell.exe -NoProfile -File .\windows\start.ps1 -LaunchAtLogin` from the project directory. This builds and launches the tray app and registers one **Voisin Partage** shortcut in your Windows Startup folder, replacing the older VoisinPartage Run entry. Uncheck **Launch at login** in the tray menu to disable it. The app starts in the background when you sign in, not before sign-in. If you have turned sharing off in the menu, turn it back on to accept transfers.
+
 ## Network access
 
 - **Windows:** Voisin opens its LAN port on the selected private IPv4 address when Windows marks the network **Private**. On a Public, Domain or unknown profile, only the host can open the interface.
 - **macOS:** Voisin remembers the home network you explicitly trust, using the interface, local address and router IP and hardware address. An address change may require approval again. **Forget trusted network** revokes that approval.
-- **Pairing:** Every paired device can see and download **all exchanges**. Files travel over plain HTTP, so use a trusted network. Browser sessions expire after 24 hours or a server restart. Favorite computers use their saved identity to open a fresh session. Only the host sees the QR code and management controls.
-- **Network changes:** When the monitor detects loss of trust, Voisin closes the LAN listener, interrupts remote transfers, revokes remote sessions and rotates the pairing code. A silent probe loses authorization after 6.5 seconds. After switching network adapters, turn sharing off and on to select the new interface.
+- **Pairing:** All paired devices can read unrestricted exchanges. Restricted exchanges are available only to the host and the selected guest session. Files travel over plain HTTP, so use a trusted network. Browser sessions expire after 24 hours or a server restart. Favorite computers use their saved identity to open a fresh session. Only the host sees the QR code and management controls.
+- **Network changes:** When the monitor detects loss of trust, Voisin closes the LAN listener, interrupts remote transfers, revokes remote sessions and rotates the pairing code. A silent probe loses authorization after 6.5 seconds. If the network is not ready at login or the old interface goes away, Voisin retries automatically when a trusted network is available. An explicit `VOISIN_IP` keeps the address pinned.
 
 ## Storage
 
