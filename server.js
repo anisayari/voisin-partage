@@ -68,14 +68,30 @@ async function localInterface(preferred) {
   }
 }
 
+const windowsDevice = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
+
 export function safeFilename(encoded) {
   let name;
   try { name = decodeURIComponent(encoded || ''); }
   catch { throw fail(400, 'Could not read the file name.'); }
   name = name.normalize('NFC').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').replace(/[. ]+$/g, '');
   if (!name || name === '.') throw fail(400, 'A file name is required.');
-  if (/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) name = '_' + name;
-  while (Buffer.byteLength(name) > 240) name = Array.from(name).slice(0, -1).join('');
+  if (windowsDevice.test(name)) name = '_' + name;
+  // Leave room for an archive suffix. Never split a UTF-8 code point or lose
+  // a normal extension just because a phone generated a long description.
+  if (Buffer.byteLength(name) > 240) {
+    const ext = path.extname(name);
+    const suffix = Buffer.byteLength(ext) <= 32 ? ext : '';
+    let remaining = 240 - Buffer.byteLength(suffix);
+    let stem = '';
+    for (const char of name.slice(0, name.length - suffix.length)) {
+      remaining -= Buffer.byteLength(char);
+      if (remaining < 0) break;
+      stem += char;
+    }
+    name = (stem.replace(/[. ]+$/g, '') || 'file') + suffix;
+    if (windowsDevice.test(name)) name = '_' + name;
+  }
   return name;
 }
 

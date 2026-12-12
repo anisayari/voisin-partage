@@ -5,18 +5,35 @@ import { Transform } from 'node:stream';
 import { storedPath } from './transfers.js';
 import yazl from 'yazl';
 
+// Track the next suffix per original name, including mixed-case repeats.
+// Explicit names such as "photo (2).jpg" still occupy their own slot.
+export function archiveNames(files) {
+  const used = new Set();
+  const next = new Map();
+  const key = name => name.normalize('NFC').toLowerCase();
+  return files.map(file => {
+    const original = key(file.name);
+    let name = file.name;
+    if (used.has(original)) {
+      const ext = path.extname(name);
+      const base = path.basename(name, ext);
+      let n = next.get(original) ?? 2;
+      do { name = base + ' (' + n++ + ')' + ext; } while (used.has(key(name)));
+      next.set(original, n);
+    }
+    used.add(key(name));
+    return name;
+  });
+}
+
 export function archive(files, directory) {
   const zip = new yazl.ZipFile();
-  const names = new Set();
+  const names = archiveNames(files);
   let input;
   let stopped = false;
   zip.on('error', error => zip.outputStream.destroy(error));
-  for (const file of files) {
-    const ext = path.extname(file.name);
-    const base = path.basename(file.name, ext);
-    let name = file.name;
-    for (let n = 2; names.has(name.toLowerCase()); n++) name = base + ' (' + n + ')' + ext;
-    names.add(name.toLowerCase());
+  for (const [index, file] of files.entries()) {
+    const name = names[index];
     zip.addReadStreamLazy(name, { size: file.size, compress: false, mtime: new Date(file.date) }, cb => {
       if (stopped) return cb(new Error('Download interrupted.'));
       storedPath(directory, file).then(target => {
