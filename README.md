@@ -54,6 +54,8 @@ Discovery uses signed UDP multicast announcements to 239.255.47.83 on port 47831
 
 The eight-digit invitation and QR code expire after ten minutes. Get a fresh invitation from the host if needed. Existing sessions stay connected when the code changes.
 
+The transfer panel counts all files left to send, including selections added while sending. **Pause uploads** lets the current block finish and holds the rest of the queue, including automatic retries. **Resume uploads** continues in order. Downloads and incoming transfers stay active. Each file keeps the sending session and recipient selected when you opened the picker. If the sender changes sessions or the recipient disconnects, check the destination and select the file again.
+
 Keep the sending tab open. Voisin sends blocks up to 2 MiB and retries transient failures automatically. **Resume sending** continues from the last acknowledged block if the same tab, host and session are still available. After 20 minutes of inactivity, a page reload or a server restart, select the file again. A new selection starts a new upload. The host limits unfinished uploads to three per session and 24 overall, accepts eight simultaneous blocks and checks for 32 MiB of free space beyond the incoming block.
 
 Voisin verifies each block and rechecks the completed file on disk against the sender's SHA-256 before sharing. A lost final acknowledgement can be replayed without creating a duplicate within the receipt window. Use **SHA-256** to compare a saved file with the host's record. Older exchanges may lack a recorded digest. The integrity check cannot protect plain HTTP against a malicious network. Use a trusted network.

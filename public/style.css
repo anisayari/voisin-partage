@@ -86,6 +86,9 @@ dialog{width:min(540px,94vw);max-height:85dvh;color:inherit;padding:24px}dialog:
 .checksum summary { padding-block: 5px; font-size: .82rem; color: #51368a; cursor: pointer; }
 .checksum code { user-select: all; padding: 8px; border-radius: 6px; background: #f4f1fa; }
 #errors button { margin: 6px; min-height: 44px; white-space: normal; }
+#send-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin-top: 12px; }
+#send-summary { flex: 1 1 15rem; color: #48375f; font-size: .9rem; }
+#pause-uploads { min-height: 44px; }
 #validity { display: block; margin-top: .5rem; }
 :where(button, a, summary, input):focus-visible { outline: 3px solid #6334b6; outline-offset: 3px; }
 @media(max-width:760px) {

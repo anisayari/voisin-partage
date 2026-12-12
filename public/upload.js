@@ -7,9 +7,12 @@ const blockSize = 2 * 1024 * 1024;
 const pause = delay => new Promise(resolve => setTimeout(resolve, delay));
 const interrupted = () => Object.assign(new Error('Connection interrupted. Keep this page open to resume.'), { retry: true });
 
-async function sendBlock(block) {
+async function sendBlock(block, ready) {
   for (const delay of [0, 500, 1400, 3200]) {
     if (delay) await pause(delay);
+    // A pause or a session change may have happened during the retry delay
+    // or while reading the file. Do not retry a rejected session check.
+    await ready();
     let response, receipt;
     try {
       response = await fetch('/api/transfer', {
@@ -33,13 +36,14 @@ async function sendBlock(block) {
   throw interrupted();
 }
 
-export async function upload(job, onProgress) {
+export async function upload(job, onProgress, ready) {
   const { file, exchange } = job;
   job.key ??= bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
   job.offset ??= 0;
   job.hash ??= sha256.create();
   do {
     if (!job.pending) {
+      await ready();
       const next = Math.min(file.size, job.offset + blockSize);
       const bytes = new Uint8Array(await file.slice(job.offset, next).arrayBuffer());
       if (bytes.byteLength !== next - job.offset) throw new Error('Could not read the file.');
@@ -60,7 +64,7 @@ export async function upload(job, onProgress) {
       job.pending = { bytes, next, headers, final };
     }
     onProgress(job.offset, job.pending.final);
-    await sendBlock(job.pending);
+    await sendBlock(job.pending, ready);
     job.offset = job.pending.next;
     job.pending = null;
     onProgress(job.offset, false);

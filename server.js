@@ -22,6 +22,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/upload.js', ['upload.js', 'text/javascript; charset=utf-8']],
+  ['/queue.js', ['queue.js', 'text/javascript; charset=utf-8']],
   ['/pairing.js', ['pairing.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
 ]);

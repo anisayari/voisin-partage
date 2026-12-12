@@ -1,4 +1,5 @@
 import { updatePeers } from './pairing.js';
+import { SendQueue } from './queue.js';
 const $ = id => document.getElementById(id);
 const pc = location.hostname === '127.0.0.1';
 const notice = text => { $('notice').textContent = text; };
@@ -39,6 +40,22 @@ function details(title, subtitle) {
   return box;
 }
 const countText = n => n + (n === 1 ? ' file' : ' files');
+function warnOnExit(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+const queue = new SendQueue(({ remaining, paused }) => {
+  if (remaining) window.addEventListener('beforeunload', warnOnExit);
+  else window.removeEventListener('beforeunload', warnOnExit);
+  if (!remaining && document.activeElement === $('pause-uploads')) $('choose').focus({ preventScroll: true });
+  $('send-controls').hidden = !remaining;
+  $('pause-uploads').textContent = paused ? 'Resume uploads' : 'Pause uploads';
+  $('send-summary').textContent = !remaining ? '' : countText(remaining) + ' left. ' +
+    (paused ? 'Paused after the current block. Keep this tab open. Unfinished transfers expire after 20 minutes.' :
+      'Keep this tab open until sending finishes.');
+  syncActivity();
+});
+$('pause-uploads').onclick = () => queue.paused ? queue.resume() : queue.pause();
 const mine = file => file.device ? file.device === device : pc && file.source === 'PC';
 const source = file => mine(file) ? 'This device' : file.source === 'PC' ? 'Host computer' : 'Paired device';
 function actionLabel(control, label) {
@@ -191,7 +208,7 @@ function updateArrival() {
 }
 function syncActivity() {
   const children = ['outgoing', 'incoming', 'downloads', 'errors'].map($);
-  $('activity').hidden = children.every(el => !el.children.length);
+  $('activity').hidden = !queue.remaining && children.every(el => !el.children.length);
 }
 function meter(label, loaded, total, done = false) {
   const percent = done ? 100 : total ? Math.min(99, Math.floor(100 * loaded / total)) : 0;
@@ -268,7 +285,7 @@ function updateAudience(data) {
 
 async function refresh() {
   const id = ++refreshId;
-  const res = await fetch('/api/state');
+  const res = await fetch('/api/state', { signal: AbortSignal.timeout(10_000) });
   if (id !== refreshId) return;
   if (res.status === 401) {
     if (pc) return pair();
@@ -341,6 +358,7 @@ function reportFailure(job, error) {
 
 async function runBatch(batch) {
   batches.push(batch);
+  queue.add(batch.length);
   if (sending) return;
   sending = true;
   try {
@@ -356,14 +374,19 @@ async function runBatch(batch) {
           syncActivity();
         };
         update(job.offset || 0);
-        try {
+        const ready = async () => {
+          await queue.ready();
           if (job.session !== session) throw new Error(changedMessage);
           if (!available(job.recipient)) throw new Error(unavailableMessage);
+        };
+        try {
+          await ready();
           const { upload } = await import('./upload.js');
-          await upload(job, update);
+          await upload(job, update, ready);
           success++;
           loaded += file.size;
         } catch (error) { reportFailure(job, error); }
+        finally { queue.finish(); }
       }
       $('outgoing').replaceChildren(meter(countText(success) + ' verified on host', loaded, total, success === jobs.length));
       syncActivity();
