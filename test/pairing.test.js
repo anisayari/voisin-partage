@@ -38,6 +38,10 @@ test('discovers and pairs multiple hosts, persists only favorites, and revokes p
   });
   assert.deepEqual((await a.state()).computers.map(item => item.name), ['Birch', 'Cedar']);
   const birch = await peer(a, 'Birch'), cedar = await peer(a, 'Cedar');
+  assert.equal((await a.state()).computerName, 'Atlas');
+  assert.match(birch.mark, /^[A-Z]{4}-[A-Z]{4}$/);
+  assert.equal(birch.mark, (await peer(b, 'Atlas')).mark);
+  assert.notEqual(birch.mark, cedar.mark);
   assert.equal((await act(a, birch, 'open')).status, 403);
   const pin = (await b.state()).invitation.code;
   const bad = pin === '00000000' ? '00000001' : '00000000';
@@ -59,6 +63,7 @@ test('discovers and pairs multiple hosts, persists only favorites, and revokes p
   await a.close(); await b.close();
   b = await launch('Birch'); a = await launch('Atlas'); broadcast();
   assert.equal((await peer(a, 'Birch')).id, birch.id);
+  assert.equal((await peer(a, 'Birch')).mark, birch.mark);
   assert.equal((await peer(a, 'Birch')).favorite, true);
   assert.equal((await peer(a, 'Cedar')).paired, false);
   assert.equal((await peer(c, 'Atlas')).paired, false);
@@ -68,6 +73,7 @@ test('discovers and pairs multiple hosts, persists only favorites, and revokes p
   const guest = { 'X-Voisin': '1', cookie: joined.headers.getSetCookie()[0].split(';')[0] };
   const guestState = await (await fetch(b.lanUrl + '/api/state', { headers: guest })).json();
   assert.equal(guestState.onPC, false); assert.equal(guestState.computers, undefined);
+  assert.equal(guestState.computerName, undefined);
   assert.equal((await fetch(b.lanUrl + '/api/peers/' + cedar.id + '/open', { method: 'POST', headers: guest })).status, 403);
   const file = await fetch(b.lanUrl + '/api/files', {
     method: 'POST', body: 'from Atlas', headers: { ...guest, 'X-Voisin-Name': 'hello.txt' }

@@ -1,5 +1,20 @@
 const $ = id => document.getElementById(id);
-let computers = [], selected, signature, pending = false;
+let computers = [], local = '', selected, signature, pending = false;
+
+const label = peer => peer.name + ' · ' + (peer.mark || 'unknown');
+function stamp(peer) {
+  if (!peer?.online || !peer.name || !local || !peer.address ||
+    !/^[A-Z]{4}-[A-Z]{4}$/.test(peer.mark || '') ||
+    computers.some(other => other.id !== peer.id && other.mark === peer.mark)) return null;
+  return JSON.stringify([local, peer.id, peer.name, peer.address, peer.mark]);
+}
+function clearSelection() {
+  selected = undefined;
+  $('peer-form').hidden = true;
+  $('peer-matches').checked = false;
+  $('peer-pin').value = '';
+  $('peer-favorite').checked = false;
+}
 function element(tag, text, cls) {
   const node = document.createElement(tag);
   node.textContent = text;
@@ -15,13 +30,23 @@ async function action(key, command, pin = '') {
   return data;
 }
 function select(peer) {
-  selected = peer.id;
+  if (pending) return;
+  clearSelection();
+  const identity = stamp(peer);
+  if (!identity) {
+    $('peer-feedback').textContent = 'No unique pair mark. Check both desktop versions and the connection. For a temporary browser guest, use the host address and code.';
+    return;
+  }
+  selected = { key: peer.id, identity, label: label(peer) };
+  $('compare-remote').textContent = peer.name;
+  $('compare-local').textContent = local;
+  $('compare-mark').textContent = peer.mark;
   $('peer-label').textContent = 'Pairing code from ' + peer.name;
   $('peer-form').hidden = false;
   $('peer-pin').value = '';
   $('peer-favorite').checked = peer.favorite;
   $('peer-feedback').textContent = '';
-  $('peer-pin').focus();
+  $('peer-matches').focus();
 }
 function button(text, handler, cls = 'secondary') {
   const btn = element('button', text, cls);
@@ -37,6 +62,7 @@ function row(peer) {
   const li = element('li', ''), info = element('div', '', 'details');
   info.append(element('strong', peer.name), element('small',
     [peer.favorite ? 'Favorite' : peer.paired ? 'Paired for this session' : 'Nearby', peer.online ? peer.address : 'Offline'].join(' · ')));
+  if (peer.mark) info.append(element('small', 'Pair mark: ' + peer.mark, 'mark'));
   const actions = element('div', '', 'peer-actions');
   if (peer.online && peer.paired) actions.append(button('Open exchanges', async () => {
     const tab = window.open('about:blank', '_blank');
@@ -48,22 +74,33 @@ function row(peer) {
   }, 'open'));
   if (peer.online) actions.append(button(peer.paired ? 'Pair again' : 'Pair', () => select(peer)));
   if (peer.paired) actions.append(button('Forget', async () => {
-    if (!confirm('Forget ' + peer.name + ' and revoke its access to this computer?')) return;
+    if (!confirm('Forget ' + label(peer) + ' and revoke its access to this computer?')) return;
     await action(peer.id, 'forget');
     $('peer-feedback').textContent = 'Pairing removed here. Reconnecting this computer requires pairing again. Saved downloads remain.';
     await reload();
   }, 'remove'));
+  for (const action of actions.children) action.setAttribute('aria-label', action.textContent + ' · ' + label(peer));
   li.append(info, actions);
   return li;
 }
 async function reload() {
-  const res = await fetch('/api/state');
-  if (res.ok) updatePeers(await res.json());
+  const res = await fetch('/api/state', { cache:'no-store', signal:AbortSignal.timeout?.(10000) });
+  if (!res.ok) throw new Error('Cannot confirm the current device list.');
+  updatePeers(await res.json());
 }
 export function updatePeers(data) {
   $('peer-menu').hidden = !data.onPC;
-  if (!data.onPC) { if ($('peer-panel').open) $('peer-panel').close(); return; }
+  if (!data.onPC) {
+    clearSelection();
+    computers = [];
+    local = '';
+    signature = undefined;
+    if ($('peer-panel').open) $('peer-panel').close();
+    return;
+  }
   computers = data.computers || [];
+  local = data.computerName || '';
+  $('local-machine').textContent = local || 'Name unavailable';
   const online = computers.filter(peer => peer.online).length;
   $('peer-count').textContent = online;
   $('peer-menu').setAttribute('aria-label', 'Pair devices · ' + online + ' available');
@@ -77,29 +114,46 @@ export function updatePeers(data) {
   if (next !== signature) {
     signature = next;
     $('peer-list').replaceChildren(...computers.map(row));
-    if (!computers.some(peer => peer.id === selected && peer.online)) {
-      selected = undefined; $('peer-form').hidden = true; $('peer-pin').value = '';
-    }
+  }
+  if (selected && stamp(computers.find(peer => peer.id === selected.key)) !== selected.identity) {
+    const active = $('peer-form').contains(document.activeElement);
+    clearSelection();
+    $('peer-feedback').textContent = 'The selected computer changed or went offline. Select it again and compare both screens.';
+    if (active) $('peer-close').focus();
   }
 }
 $('peer-menu').onclick = () => {
   $('peer-feedback').textContent = '';
   $('peer-panel').showModal();
-  if (computers.filter(peer => peer.online && !peer.paired).length === 1)
-    select(computers.find(peer => peer.online && !peer.paired));
 };
 $('peer-close').onclick = () => $('peer-panel').close();
-$('peer-panel').onclose = () => { selected = undefined; $('peer-form').hidden = true; $('peer-pin').value = ''; };
+$('peer-panel').onclose = clearSelection;
 $('peer-form').onsubmit = async event => {
   event.preventDefault();
-  if (pending || !selected) return;
+  if (pending || !selected || !$('peer-form').reportValidity()) return;
   pending = true; $('peer-submit').disabled = true;
-  const key = selected;
+  const target = selected;
+  const favorite = $('peer-favorite').checked;
+  const pin = $('peer-pin').value;
   try {
-    await action(key, $('peer-favorite').checked ? 'favorite' : 'once', $('peer-pin').value);
-    $('peer-feedback').textContent = 'Paired. Choose Open exchanges to share files.';
-    selected = undefined; $('peer-form').hidden = true; $('peer-pin').value = '';
+    // Refresh just before dispatch. A changed destination, choice, code
+    // or dismissed form must never silently select another computer.
     await reload();
-  } catch (error) { $('peer-feedback').textContent = error.message; }
+    if (selected !== target || !$('peer-panel').open) return;
+    if (!$('peer-matches').checked || $('peer-favorite').checked !== favorite || $('peer-pin').value !== pin) {
+      $('peer-feedback').textContent = 'Your choice changed. Review it before pairing.';
+      return;
+    }
+    await action(target.key, favorite ? 'favorite' : 'once', pin);
+    clearSelection();
+    $('peer-feedback').textContent = target.label + (favorite ? ' saved as favorite.' : ' paired for this session.') + ' Choose Open exchanges to share files.';
+    if ($('peer-panel').open) $('peer-close').focus();
+    try { await reload(); }
+    catch { $('peer-feedback').textContent += ' The list could not be refreshed.'; }
+  } catch (error) {
+    $('peer-matches').checked = false;
+    $('peer-pin').value = '';
+    $('peer-feedback').textContent = error.message + ' Check the device list before retrying.';
+  }
   finally { pending = false; $('peer-submit').disabled = false; }
 };

@@ -1,7 +1,15 @@
 import * as fs from 'node:fs/promises';
 import { securePost } from './transport.js';
 import path from 'node:path';
-import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, createHmac, timingSafeEqual } from 'node:crypto';
+import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+// Visual disambiguation only. Both hosts see the same pair of public keys;
+// this mark is neither the numeric invitation nor a transfer-session number.
+function pairMark(self, peer) {
+  const hex = createHash('sha256').update('voisin-display-v1|' + [self, peer].sort().join('|')).digest('hex');
+  const letters = [...hex.slice(0, 8)].map(digit => 'ABCDEFGHJKLMNPRT'[parseInt(digit, 16)]).join('');
+  return letters.slice(0, 4) + '-' + letters.slice(4);
+}
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const keyPattern = /^[A-Za-z0-9_-]{59}$/;
@@ -114,7 +122,7 @@ export async function createPeers({ folder, name, tls, allowed, checkAttempts, c
     expiring(nearby, 0);
     const visible = allowed() ? nearby : new Map();
     return [...new Set([...favorites.keys(), ...temporary.keys(), ...visible.keys()])].map(key => ({
-      id: key, name: visible.get(key)?.name || favorites.get(key) || temporary.get(key),
+      id: key, name: visible.get(key)?.name || favorites.get(key) || temporary.get(key), mark: pairMark(id, key),
       address: visible.has(key) ? new URL(visible.get(key).url).host : undefined, online: visible.has(key), paired: trusted(key), favorite: favorites.has(key)
     })).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }

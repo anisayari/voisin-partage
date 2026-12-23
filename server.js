@@ -283,7 +283,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       return json({ onPC, transport, device, sessionId: session.id, guests: onPC ? guestSessions().map(([, s]) => s.id) : [], networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
         invitation: onPC ? await invitation() : null,
         tlsExpires: onPC ? security?.expires : undefined,
-        ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
+        ...(onPC ? { computerName: computerName.slice(0, 80), computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
         pending: transfers.pending(token), accessLimits: true,
         uploads: [...uploads.values(), ...transfers.receiving()].filter(item => visible(item) && item.device !== device)
           .map(({ name, size, loaded, writer }) => ({ name, size, loaded: writer?.bytesWritten ?? loaded })),

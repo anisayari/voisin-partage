@@ -47,8 +47,8 @@ Share files between computers and phones on a trusted local network. Windows and
 
 ![Pair devices showing two nearby computers, one temporary pairing and one saved favorite](docs/media/desktop-pairing.png)
 
-1. Start Voisin 1.4 or later on each computer on the same trusted network. **Pair devices** beside **Host computer** shows the number of other online Voisin instances. Open it to see their names and addresses.
-2. Select a computer and enter the eight-digit code from its host page. Choose **Save as favorite** to remember the authorization on both computers across restarts. Leave it unchecked for a temporary pairing.
+1. Open **Pair devices** on both computers on the same trusted network. For new desktop pairings use 1.6.1 or later on both sides. A browser guest can still join using the host address and numeric code. Existing favorites do not need to be paired again.
+2. Select the other computer. Compare both names **and the two groups of letters** in the corresponding row of each screen. Stop if anything differs. This pair mark is a visual aid, not encryption, proof of identity, the invitation code or the guest session number. Enter the eight-digit code displayed by the other host. Choose **Save as favorite** only to remember the authorization on both computers across restarts. Leave it unchecked for a temporary pairing.
 3. Choose **Open exchanges** to open that computer’s shared files in a browser tab. Repeat for as many computers as you need. Each host keeps its own exchanges.
 4. Offline favorites stay listed and are excluded from the available count. **Forget** revokes access to the local computer and requests removal on the other computer when reachable. Use **Pair again** to change a pairing.
 

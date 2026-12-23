@@ -57,6 +57,11 @@ SETUP = r"""
       if (!status) throw new TypeError('Response lost');
       return Response.json(status === 200 ? {ok: true} : {error}, {status});
     }
+    if (method === 'POST' && fixture.peerAction && target.pathname === fixture.peerAction) {
+      if (headers.get('X-Voisin') !== '1' || headers.get('X-Voisin-Code') !== '12345678') block();
+      fixture.peerAction = null;
+      return Response.json({ok:true});
+    }
     if (method !== 'GET' || target.pathname !== '/api/state' || headers.has('X-Voisin-Code')) block();
     fixture.pulls++;
     let status = fixture.states.shift() ?? 200;
@@ -65,7 +70,7 @@ SETUP = r"""
     if (status !== 200) return Response.json({}, {status});
     return Response.json({
       onPC: !!fixture.guests, device: 'here', sessionId: fixture.sessionId, guests: fixture.guests || [],
-      accessLimits: true, computers: [],
+      accessLimits: true, computers: fixture.computers || [], computerName: fixture.computerName || 'Local',
       files: fixture.files, uploads: [], downloads: [], pending: fixture.pending
     });
   };
@@ -162,6 +167,8 @@ def inbox(browser, files, size=SCREEN, *, fragment="", scenario=None):
             if url.path in ASSETS:
                 name, mime = ASSETS[url.path]
                 return route.fulfill(body=(PUBLIC / name).read_bytes(), content_type=mime + "; charset=utf-8")
+            if url.path == "/pairing.js" and (scenario or {}).get("computers"):
+                return route.fulfill(body=(PUBLIC / "pairing.js").read_bytes(), content_type="text/javascript; charset=utf-8")
             if url.path in STUBS:
                 return route.fulfill(body=STUBS[url.path], content_type="text/javascript")
             if url.path == "/favicon.ico":
@@ -230,6 +237,53 @@ class ReceiverUI(unittest.TestCase):
         page = self.open([], scenario={"sessionId": "1234abcd-session", **scenario})
         page.evaluate(SENDER)
         return page
+
+    def computers(self, size=MOBILE):
+        phones = [{"id": key, "mark": mark, "name": "Same name", "address": key + ".test:81",
+                   "online": True, "favorite": False, "paired": False}
+                  for key, mark in [("a", "ALFA-HEEL"), ("b", "BETA-PLAN")]]
+        page = self.open([], size, scenario={"guests": [], "computers": phones})
+        page.locator("#peer-menu").press("Enter")
+        return page
+
+    def test_comparison_is_explicit_and_never_automatically_persists_both_computers(self):
+        page = self.computers()
+        expect(page.locator("#peer-form")).to_be_hidden()
+        for mark, key, action in [("ALFA-HEEL", "a", "once"), ("BETA-PLAN", "b", "favorite")]:
+            page.get_by_role("button", name="Pair · Same name · " + mark).press("Enter")
+            check = page.locator("#peer-matches")
+            expect(check).to_be_focused()
+            expect(page.locator("#compare-local")).to_have_text("Local")
+            expect(page.locator("#compare-mark")).to_have_text(mark)
+            expect(check).not_to_be_checked()
+            expect(page.locator("#peer-favorite")).not_to_be_checked()
+            page.locator("#peer-pin").fill("12345678")
+            page.locator("#peer-submit").press("Enter")
+            expect(check).to_be_focused()
+            check.press("Space")
+            if action == "favorite":
+                page.locator("#peer-favorite").press("Space")
+            page.evaluate("action=>{fixture.peerAction=action}", "/api/peers/" + key + "/" + action)
+            page.locator("#peer-submit").press("Enter")
+            expect(page.locator("#peer-feedback")).to_contain_text(mark)
+            expect(page.locator("#peer-form")).to_be_hidden()
+            self.assertIsNone(page.evaluate("fixture.peerAction"))
+
+    def test_peer_changes_and_ambiguous_marks_clear_the_first_comparison(self):
+        page = self.computers()
+        page.get_by_role("button", name="Pair · Same name · ALFA-HEEL").press("Enter")
+        page.locator("#peer-matches").press("Space")
+        page.locator("#peer-pin").fill("12345678")
+        page.evaluate("fixture.computers[0].address='new.test:81'")
+        page.locator("#peer-submit").press("Enter")
+        expect(page.locator("#peer-feedback")).to_contain_text("changed")
+        expect(page.locator("#peer-pin")).to_have_value("")
+        expect(page.locator("#peer-matches")).not_to_be_checked()
+        page.evaluate("fixture.computers[0].mark=fixture.computers[1].mark")
+        refresh(page, [])
+        page.locator("#peer-list button").first.press("Enter")
+        expect(page.locator("#peer-feedback")).to_contain_text("No unique pair mark")
+        expect(page.locator("#peer-form")).to_be_hidden()
 
     def test_host_always_chooses_even_after_losing_a_target_and_reloading(self):
         page = self.open([], MOBILE, scenario={"guests": ["12345678-bbbb"]})

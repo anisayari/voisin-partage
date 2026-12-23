@@ -135,9 +135,16 @@
 </dialog>
 <dialog id="peer-panel" aria-labelledby="peer-title">
   <div class="dialog-top"><h2 id="peer-title">Pair devices</h2><button id="peer-close" class="icon-button" aria-label="Close pairing"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-  <div id="local-pin" hidden><span>Your pairing code</span><strong id="local-digits"></strong></div>
+  <p>This computer: <b id="local-machine" dir="auto"></b></p>
+  <div id="local-pin" hidden><span>Code to enter on the other computer</span><strong id="local-digits"></strong></div>
   <p id="peer-status"></p><ul id="peer-list"></ul>
   <form id="peer-form" hidden>
+    <div class="peer-check">
+      <p id="compare-help">Open Pair devices on <b id="compare-remote" dir="auto"></b>. Find <b id="compare-local" dir="auto"></b> in its list. Do both screens show this pair mark?</p>
+      <strong id="compare-mark"></strong>
+      <label class="favorite-choice"><input id="peer-matches" type="checkbox" required aria-describedby="compare-help compare-mark"> The computer names and letters match on both screens</label>
+      <small>Stop if they differ. If the mark is missing, update both computers. It is not a passcode or encryption.</small>
+    </div>
     <label for="peer-pin" id="peer-label">Pairing code</label>
     <input id="peer-pin" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="8-digit code" required>
     <label class="favorite-choice"><input id="peer-favorite" type="checkbox"> Save as favorite</label>
