@@ -173,3 +173,164 @@ test('a replaced directory cannot expose a file or trick removal into following 
     assert.equal(await fs.readFile(secret, 'utf8'), 'test');
   } finally { await fs.unlink(current); }
 });
+
+// The reload path only applies to clients that committed to the digest of
+// the entire source before the first block. It never uses the device label.
+async function partial(t, { everybody = false, size = 6 } = {}) {
+  const f = await fixture(t);
+  const bytes = Buffer.from('abcDEF'.slice(0, size));
+  const retrieve = async (headers = f.guest, url = f.app.lanUrl) => (await fetch(url + '/api/state', { headers })).json();
+  const id = (await retrieve()).sessionId;
+  const pinned = { 'X-Voisin-Session':id, 'X-Voisin-Expected-SHA256':sha(bytes),
+    ...(!everybody && { 'X-Voisin-Recipient':id }) };
+  const upload = f.task(bytes);
+  const send = (offset, block, headers = {}) => upload(offset, block, f.guest, {...pinned,...headers});
+  const first = await (await send(0, bytes.subarray(0,3))).json();
+  const manage = (action, changes = {}, who = f.guest) => fetch(f.app.lanUrl + '/api/transfer/' + action, {
+    method:'POST', headers:{...who, 'X-Voisin-Session':id, 'X-Voisin-Partial':first.id, 'X-Voisin-Offset':'3',
+      ...(!everybody && { 'X-Voisin-Recipient':id }),
+      ...(action === 'resume' && { 'X-Voisin-SHA256':sha(bytes), 'X-Voisin-Total':String(bytes.length) }),
+      ...changes },
+  });
+  return { ...f, retrieve, bytes, send, first, manage, pinned, id };
+}
+
+test('reselection after reload is private, byte-verified and locked to the original audience and cursor', async t => {
+  const f = await partial(t);
+  const [saved] = (await f.retrieve()).pending;
+  assert.equal(saved.id, f.first.id);
+  assert.equal(saved.offset, 3);
+  assert.equal(saved.recipient, f.id);
+  assert.equal(saved.name, 'report.bin');
+  assert.equal(saved.size, 6);
+  assert.equal(saved.secondsLeft, 1200);
+  assert.equal(saved.key, undefined);
+  assert.equal(saved.sha256, undefined);
+  assert.deepEqual((await f.state()).pending, []);
+  const other = await f.join();
+  const who = await f.retrieve(other);
+  assert.deepEqual(who.pending, []);
+  for (const action of ['resume','cancel']) {
+    assert.equal((await f.manage(action, { 'X-Voisin-Session':who.sessionId }, other)).status, 404);
+    assert.equal((await f.manage(action, { 'X-Voisin-Session':who.sessionId })).status, 409);
+    assert.equal((await f.manage(action, { 'X-Voisin-Offset':'2' })).status, 409);
+    assert.equal((await f.manage(action, { 'X-Voisin-Recipient':who.sessionId })).status, 409);
+  }
+  // Same name, same size, same prefix, different remainder: never append.
+  assert.equal((await f.manage('resume', { 'X-Voisin-SHA256':sha('abcXYZ') })).status, 422);
+  assert.equal((await f.manage('resume', { 'X-Voisin-Total':'9' })).status, 422);
+  const selection = await (await f.manage('resume')).json();
+  assert.equal(selection.offset, 3);
+  assert.equal(selection.recipient, f.id);
+  assert.equal(selection.id, f.first.id);
+  assert.deepEqual((await (await f.manage('resume')).json()), selection);
+  const key = selection.key;
+  assert.match(key, /^[0-9a-f]{64}$/);
+  const headers = { ...f.guest, ...f.pinned, 'X-Voisin-Transfer':key, 'X-Voisin-Name':encodeURIComponent(selection.name),
+    'X-Voisin-Total':'6', 'X-Voisin-Offset':'3', 'X-Voisin-Exchange':selection.exchange,
+    'X-Voisin-Chunk-SHA256':sha('DEF'), 'X-Voisin-File-SHA256':sha(f.bytes) };
+  const finish = () => fetch(f.app.lanUrl + '/api/transfer', { method:'POST', headers, body:'DEF' });
+  const result = await (await finish()).json();
+  assert.equal(result.done, true);
+  assert.equal(result.id, f.first.id);
+  assert.deepEqual(await (await finish()).json(), result);
+  assert.deepEqual((await f.retrieve()).pending, []);
+  assert.equal((await f.manage('cancel')).status, 404);
+  assert.equal((await f.state()).files.length, 1);
+  assert.equal((await f.retrieve(other)).files.length, 0);
+  assert.deepEqual(await fs.readFile(path.join(f.directory, result.id, 'contenu', 'report.bin')), f.bytes);
+});
+
+test('a stale, broadened or reselected last block cannot change a partial transfer', async t => {
+  const f = await partial(t);
+  for (const headers of [{ 'X-Voisin-Expected-SHA256':sha('abcXEF') }, { 'X-Voisin-File-SHA256':sha('abcXEF') }]) {
+    const bad = await f.send(3, Buffer.from('XEF'), headers);
+    assert.ok([409,422].includes(bad.status));
+    assert.equal((await f.retrieve()).pending[0].offset, 3);
+  }
+  const bad = await f.task(f.bytes)(0, Buffer.from('a'), f.guest, { 'X-Voisin-Expected-SHA256':'bad' });
+  assert.equal(bad.status, 400);
+  assert.equal((await f.send(3, Buffer.from('D'))).status, 200);
+  assert.equal((await f.manage('cancel')).status, 409);
+  const last = await f.send(4, Buffer.from('EF'));
+  assert.equal(last.status, 200);
+  assert.equal((await f.retrieve()).files.length, 1);
+});
+
+test('cancellation discards only the selected partial, releases its slot and blocks delayed retries', async t => {
+  const f = await partial(t, {everybody:true});
+  const folder = path.join(f.directory, '.part-' + f.first.id);
+  assert.ok((await fs.stat(folder)).isDirectory());
+  const make = async () => f.task(f.bytes)(0, Buffer.from('ab'), f.guest, f.pinned);
+  assert.equal((await make()).status, 200);
+  assert.equal((await make()).status, 200);
+  assert.equal((await make()).status, 429);
+  assert.equal((await f.manage('cancel')).status, 200);
+  assert.equal((await f.manage('resume')).status, 404);
+  assert.equal((await f.send(0, Buffer.from('abc'))).status, 410);
+  assert.equal((await f.send(3, Buffer.from('DEF'))).status, 410);
+  await assert.rejects(fs.stat(folder), {code:'ENOENT'});
+  assert.equal((await make()).status, 200);
+  assert.equal((await f.retrieve()).pending.length, 3);
+  assert.deepEqual((await f.state()).files, []);
+});
+
+test('reselecting or polling does not extend an expired reservation', async t => {
+  const f = await partial(t);
+  f.tick(1199_000);
+  assert.equal((await f.manage('resume')).status, 200);
+  assert.equal((await f.retrieve()).pending[0].secondsLeft, 1);
+  f.tick(1000);
+  assert.deepEqual((await f.retrieve()).pending, []);
+  assert.equal((await f.manage('resume')).status, 410);
+  assert.equal((await f.send(3, Buffer.from('DEF'))).status, 410);
+});
+
+test('a disconnected recipient can neither resume nor read a former upload', async t => {
+  const f = await partial(t);
+  const revoke = await fetch(f.app.pcUrl + '/api/disconnect/' + f.id, { method:'POST', headers:f.host });
+  assert.equal(revoke.status, 200);
+  assert.equal((await f.manage('resume')).status, 401);
+  const other = await f.retrieve(await f.join());
+  assert.deepEqual(other.pending, []);
+  assert.deepEqual(other.files, []);
+  assert.deepEqual((await f.state()).uploads, []);
+});
+
+test('a guest can leave this session without closing the host, other guests or their files', async t => {
+  const f = await partial(t);
+  const next = await f.join();
+  const nextId = (await f.retrieve(next)).sessionId;
+  const leave = (identity, session, url = f.app.lanUrl) => fetch(url + '/api/leave', {
+    method:'POST', headers: { ...identity, ...(session && { 'X-Voisin-Session':session }) },
+  });
+  assert.equal((await leave(f.host, (await f.state()).sessionId, f.app.pcUrl)).status,403);
+  assert.equal((await leave(f.guest)).status,409);
+  assert.equal((await leave(f.guest, nextId)).status,409);
+  assert.equal((await f.state()).guests.length,2);
+  const other = await (await f.task(Buffer.from('sent'))(0,Buffer.from('sent'),next)).json();
+  assert.ok(other.id);
+  const response = await leave(f.guest, f.id);
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).disconnected,true);
+  assert.equal(response.headers.getSetCookie().length,2);
+  for (const header of response.headers.getSetCookie()) assert.match(header,/; Max-Age=0(?:;|$)/);
+  assert.equal((await f.manage('resume')).status,401);
+  assert.deepEqual((await f.state()).guests,[nextId]);
+  assert.deepEqual((await f.state()).uploads,[]);
+  assert.equal((await f.retrieve(next)).files[0].id,other.id);
+});
+
+test('a stale action cannot delete an exchange or change settings under a replacement cookie', async t => {
+  const f = await fixture(t);
+  const uploaded = await (await f.task(Buffer.from('sent'))(0, Buffer.from('sent'))).json();
+  const another = {cookie:cookie(await f.pair(f.app.pcUrl)), 'X-Voisin':'1'};
+  const previous = (await f.state()).sessionId;
+  for (const suffix of ['/api/remove/' + uploaded.id, '/api/settings/clear-on-exit', '/api/stop']) {
+    const action = await fetch(f.app.pcUrl + suffix, {method:'POST',
+      headers:{...another,'X-Voisin-Session':previous,'X-Voisin-Clear-On-Exit':'1'}});
+    assert.equal(action.status,409);
+  }
+  assert.equal((await f.state()).clearOnExit,false);
+  assert.equal((await f.state()).files.length,1);
+});

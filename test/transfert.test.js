@@ -13,11 +13,21 @@ function start(options) {
   return startServer({ ...options, pairingDirectory: path.join(options.directory, '.test-config'), discoverPeers: () => () => {} });
 }
 
+// Ordinary transfer scenarios model a healthy monitor for their entire
+// lifetime. A one-shot report expires after 6.5s, including on slow CI disks.
+// The explicit stale/network-loss scenarios below keep their own probes.
+function privateLoopback(report) {
+  const pulse = () => report(['127.0.0.2'], 'Private');
+  pulse();
+  const timer = setInterval(pulse, 1000);
+  return () => clearInterval(timer);
+}
+
 test('removes delivered shared copies, including ZIP contents, and protects downloads in progress', async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-cleanup-'));
   const options = { directory, port: 0,
     selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
-    monitor: report => { report(['127.0.0.2'], 'Private'); return () => {}; } };
+    monitor: privateLoopback };
   let app = await start(options);
   t.after(async () => { await app.close(); await fs.rm(directory, { recursive: true, force: true }); });
   const host = { cookie: await pair(app.pcUrl), 'X-Voisin': '1' };
@@ -63,7 +73,7 @@ test('pairs devices and preserves binary files, duplicate names and uploads acro
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-test-'));
   const isolated = { directory, port: 0,
     selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
-    monitor: report => { report(['127.0.0.2'], 'Test local'); return () => {}; } };
+    monitor: privateLoopback };
   let app = await start(isolated);
   t.after(async () => { await app.close(); await fs.rm(directory, { recursive: true, force: true }); });
   const pc = app.pcUrl;
@@ -72,18 +82,15 @@ test('pairs devices and preserves binary files, duplicate names and uploads acro
   const hostCookie = await pair(pc);
   const host = { cookie: hostCookie };
   const state = await (await fetch(pc + '/api/state', { headers: host })).json();
-  const mobile = app.lanUrl || pc;
-  if (app.lanUrl) {
-    const denied = await fetch(mobile + '/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': 'incorrect' } });
-    assert.equal(denied.status, 401);
-  } else t.diagnostic('No private interface available. Using loopback.');
+  const mobile = app.lanUrl;
+  assert.ok(mobile, 'the second loopback address must be available');
+  const denied = await fetch(mobile + '/api/pair', { method: 'POST', headers: { 'X-Voisin': '1', 'X-Voisin-Code': 'incorrect' } });
+  assert.equal(denied.status, 401);
   const mobileCookie = await pair(mobile, state.invitation.code);
-  if (app.lanUrl) {
-    const remoteState = await (await fetch(mobile + '/api/state', { headers: { cookie: mobileCookie } })).json();
-    assert.equal(remoteState.invitation, null);
-    const stop = await fetch(mobile + '/api/stop', { method: 'POST', headers: { cookie: mobileCookie, 'X-Voisin': '1' } });
-    assert.equal(stop.status, 403);
-  }
+  const remoteState = await (await fetch(mobile + '/api/state', { headers: { cookie: mobileCookie } })).json();
+  assert.equal(remoteState.invitation, null);
+  const stop = await fetch(mobile + '/api/stop', { method: 'POST', headers: { cookie: mobileCookie, 'X-Voisin': '1' } });
+  assert.equal(stop.status, 403);
   const name = 'Vidéo été №2.bin';
   const upload = async (url, cookie, body) => {
     const res = await fetch(url + '/api/files', {

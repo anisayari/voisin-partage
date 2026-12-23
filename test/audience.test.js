@@ -20,7 +20,9 @@ async function pair(url, code = '', device = '') {
 
 test('recipient is a session, not a device label; revoke interrupts its ZIP only', { timeout: 30000 }, async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'voisin-recipient-'));
+  let time = Date.now();
   const opts = {
+    now: () => time,
     directory, port: 0, pairingDirectory: path.join(directory, '.pairing'),
     selectInterface: () => ({ address: '127.0.0.2', netmask: '255.0.0.0' }),
     monitor(report) {
@@ -42,8 +44,15 @@ test('recipient is a session, not a device label; revoke interrupts its ZIP only
   assert.equal((await state(pc, host)).guests.length, 2);
   assert.deepEqual((await state(lan, b)).guests, []);
 
+  for (const route of ['/api/transfer', '/api/files']) {
+    const stale = await post(lan + route, {
+      ...b, 'X-Voisin-Session': sessionId, 'X-Voisin-Name': 'wrong-session.txt'
+    }, 'stale batch');
+    assert.equal(stale.status, 409);
+  }
+  assert.deepEqual((await state(pc, host)).files, []);
   const upload = { ...host, 'X-Voisin-Recipient': sessionId, 'X-Voisin-Name': 'restricted.bin' };
-  const secret = await (await post(pc + '/api/files', upload, randomBytes(12 * 1024 * 1024))).json();
+  const secret = await (await post(pc + '/api/files', { ...upload, 'X-Voisin-Session': (await state(pc, host)).sessionId }, randomBytes(12 * 1024 * 1024))).json();
   const shared = await (await post(pc + '/api/files', { ...host, 'X-Voisin-Name': 'group.txt' }, 'public')).json();
   assert.ok(secret.id && shared.id);
   assert.equal((await state(lan, a)).files.length, 2);
@@ -68,6 +77,7 @@ test('recipient is a session, not a device label; revoke interrupts its ZIP only
   assert.deepEqual((await state(lan, b)).uploads, []);
   const last = { ...part, 'X-Voisin-Offset': '1', 'X-Voisin-File-Sha256': sha('xx') };
   const wider = { ...last };
+  assert.equal((await post(lan + '/api/transfer', { ...last, 'X-Voisin-Minutes': '15' }, 'x')).status, 409);
   delete wider['X-Voisin-Recipient'];
   assert.equal((await post(lan + '/api/transfer', wider, 'x')).status, 409);
   const reply = await (await post(lan + '/api/transfer', last, 'x')).json();
@@ -96,10 +106,21 @@ test('recipient is a session, not a device label; revoke interrupts its ZIP only
     await wait(25);
   }
   assert.equal(removed.status, 200);
+  const timedHeaders = { ...host, 'X-Voisin-Name': 'timed.txt', 'X-Voisin-Minutes': '15' };
+  assert.equal((await post(pc + '/api/files', { ...timedHeaders, 'X-Voisin-Minutes': 'bad' }, 'window')).status, 400);
+  const timed = await (await post(pc + '/api/files', timedHeaders, 'window')).json();
+  assert.equal(await (await read(lan + '/f/' + timed.id, b)).text(), 'window');
+  time += 15 * 60_000;
+  assert.ok(!(await state(lan, b)).files.some(x => x.id === timed.id));
+  assert.equal((await read(lan + '/f/' + timed.id, { ...b, range: 'bytes=1-' })).status, 404);
+  assert.equal((await read(lan + '/zip/' + timed.exchange, b)).status, 404);
   await app.close();
   app = await start(opts);
   const again = await pair(app.pcUrl);
   const guest = await pair(app.lanUrl, (await state(app.pcUrl, again)).invitation.code);
+  assert.equal((await read(app.lanUrl + '/f/' + timed.id, guest)).status, 404);
+  assert.equal((await state(app.pcUrl, again)).files.find(x => x.id === timed.id).expired, true);
+  assert.equal(await (await read(app.pcUrl + '/f/' + timed.id, again)).text(), 'window');
   assert.equal((await read(app.lanUrl + '/f/' + reply.id, guest)).status, 404);
   assert.equal(await (await read(app.pcUrl + '/f/' + reply.id, again)).text(), 'xx');
 });

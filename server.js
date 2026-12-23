@@ -1,4 +1,6 @@
 import http from 'node:http';
+import https from 'node:https';
+import { browserCookies, lanTransport, tlsEnvironment } from './transport.js';
 import dgram from 'node:dgram';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
@@ -17,10 +19,13 @@ import { createPeers } from './peers.js';
 import { discover } from './discovery.js';
 import { assertFolder, beginUpload, commitUpload, createTransfers, discardUpload, storedPath } from './transfers.js';
 import { clearOnExitFor, loadOrClear, setClearOnExit } from './storage.js';
+import { grant, guestMayRead, limits, timedGroup } from './audience.js';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/verify.js', ['verify.js', 'text/javascript; charset=utf-8']],
+  ['/recovery.js', ['recovery.js', 'text/javascript; charset=utf-8']],
   ['/upload.js', ['upload.js', 'text/javascript; charset=utf-8']],
   ['/pairing.js', ['pairing.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']]
@@ -83,10 +88,13 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   directory = process.env.VOISIN_DIR || path.join(os.homedir(), 'Downloads', 'Voisin'),
   address = process.env.VOISIN_IP, selectInterface = localInterface, monitor = watchNetwork,
   pairingDirectory = process.env.VOISIN_CONFIG_DIR || path.join(os.homedir(), '.voisin'),
-  computerName = os.hostname(), discoverPeers = discover, now = Date.now } = {}) {
+  computerName = os.hostname(), discoverPeers = discover, now = Date.now, tls = tlsEnvironment() } = {}) {
+  const security = await lanTransport(tls);
+  const transport = security ? 'https' : 'http';
   // At login the default route may not exist yet. Only a pinned IP needs
   // validation up front; otherwise select the interface on a trusted probe.
   let lan = address ? await selectInterface(address) : undefined;
+  const addressAllowed = () => !security || (lan && security.allows(lan.address));
   const newCode = () => String(randomInt(100000000)).padStart(8, '0');
   let code = newCode();
   let expiresAt = 0, previousCode = '';
@@ -107,7 +115,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   let qr;
   let allowedUntil = 0;
   let stopDiscovery, discoveryUnavailable = false, retryDiscoveryAt = 0;
-  const allowed = () => Boolean(lanUrl) && Date.now() < allowedUntil;
+  const allowed = () => Boolean(lanUrl) && Date.now() < allowedUntil && addressAllowed();
   function rotateCode() {
     previousCode = code;
     do { code = newCode(); } while (code === previousCode);
@@ -153,7 +161,8 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   function guestSessions() {
     return [...sessions].filter(([, s]) => s.device !== 'pc' && s.expires > Date.now());
   }
-  const peers = await createPeers({ folder: pairingDirectory, name: computerName.slice(0, 80), allowed, checkAttempts, checkCode,
+  const peers = await createPeers({ folder: pairingDirectory, name: computerName.slice(0, 80),
+    tls: security?.client, allowed, checkAttempts, checkCode,
     revoke: key => {
       for (const [token, session] of sessions) if (session.peer === key) revokeSession(token);
       rotateCode();
@@ -163,15 +172,18 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   async function handle(req, res) {
     if (!ready || closing) throw fail(503, 'Sharing is not available yet.');
     const onPC = req.socket.localAddress === '127.0.0.1';
-    const host = req.socket.localAddress + ':' + req.socket.localPort;
-    if (req.headers.host !== host || (!onPC && (!allowed() ||
+    const secure = req.socket.encrypted === true;
+    const endpoint = req.socket.localAddress + ':' + req.socket.localPort;
+    const { host, origin } = new URL((secure ? 'https://' : 'http://') + endpoint);
+    const cookies = browserCookies(secure);
+    if ((req.headers.host !== host && req.headers.host !== endpoint) || (!onPC && (!allowed() ||
         (ipNumber(req.socket.remoteAddress) & ipNumber(lan.netmask)) !== (ipNumber(lan.address) & ipNumber(lan.netmask)))))
       throw fail(403, 'Network sharing is paused.');
     const route = req.url;
     const post = req.method === 'POST';
     const get = req.method === 'GET';
     if (post && (req.headers['x-voisin'] !== '1' ||
-        (req.headers.origin && req.headers.origin !== 'http://' + host))) throw fail(403, 'Request origin denied.');
+        (req.headers.origin && req.headers.origin !== origin))) throw fail(403, 'Request origin denied.');
     function json(body) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify(body));
@@ -195,22 +207,36 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       } else if (!onPC) checkCode(req.socket.remoteAddress, expected => req.headers['x-voisin-code'] === expected);
       const token = randomBytes(32).toString('hex');
       for (const [key, session] of sessions) if (session.expires <= Date.now()) revokeSession(key);
-      const saved = /(?:^|;\s*)voisinDevice=([a-f0-9-]{36})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+      const saved = cookies.device(req.headers.cookie);
       const device = onPC ? 'pc' : (uuid.test(saved || '') ? saved : randomUUID());
       sessions.set(token, { id: randomUUID(), requests: new Set(), expires: Date.now() + 86400000, device, peer, delivered: new Set() });
-      res.setHeader('Set-Cookie', ['voisin=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400',
-        'voisinDevice=' + device + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000']);
+      res.setHeader('Set-Cookie', cookies.issue(token, device));
       return json({ ok: true });
     }
-    const token = /(?:^|;\s*)voisin=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || '')?.[1];
+    const token = cookies.session(req.headers.cookie);
     const session = sessions.get(token);
     if (!(session?.expires > Date.now())) throw fail(401, 'Pair this device with the host computer.');
     const { device } = session;
     if ((device === 'pc') !== onPC) throw fail(403, 'Use the paired address.');
+    // Only the cookie authenticates. A precondition from the UI prevents a
+    // pending action from being replayed after another tab changes that cookie.
+    const expectedSession = req.headers['x-voisin-session'];
+    const recovery = route === '/api/transfer/resume' || route === '/api/transfer/cancel';
+    if (post && (expectedSession !== undefined || recovery || route === '/api/leave') && expectedSession !== session.id)
+      throw fail(409, 'Session changed. Check the current pairing before continuing.');
     const live = { req, res };
     session.requests.add(live);
     res.once('close', () => session.requests.delete(live));
-    const visible = item => onPC || item.recipient === undefined || item.recipient === session.id;
+    const visible = item => onPC || guestMayRead(item, session.id, now());
+    if (post && route === '/api/leave') {
+      if (onPC) throw fail(403, 'Only a guest can leave this session.');
+      // Interrupt the other streams but keep this response alive long enough to
+      // clear the two browser cookies and confirm the server-side revocation.
+      session.requests.delete(live);
+      revokeSession(token);
+      res.setHeader('Set-Cookie', cookies.clear());
+      return json({ disconnected: true });
+    }
     if (post && route.startsWith('/api/disconnect/')) {
       if (!onPC) throw fail(403, 'Only the host can disconnect a session.');
       const id = route.slice('/api/disconnect/'.length);
@@ -254,15 +280,26 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       return json({ invitation: await invitation() });
     }
     if (get && route === '/api/state') {
-      return json({ onPC, device, sessionId: session.id, guests: onPC ? guestSessions().map(([, s]) => s.id) : [], networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
+      return json({ onPC, transport, device, sessionId: session.id, guests: onPC ? guestSessions().map(([, s]) => s.id) : [], networkMessage, clearOnExit: storage.clearOnExit, cleanupWarning: onPC && storage.clearOnExit && cleanupSkipped > 0,
         invitation: onPC ? await invitation() : null,
+        tlsExpires: onPC ? security?.expires : undefined,
         ...(onPC ? { computers: peers.list(), discovery: allowed() ? (discoveryUnavailable ? 'unavailable' : 'active') : 'paused' } : {}),
+        pending: transfers.pending(token), accessLimits: true,
         uploads: [...uploads.values(), ...transfers.receiving()].filter(item => visible(item) && item.device !== device)
           .map(({ name, size, loaded, writer }) => ({ name, size, loaded: writer?.bytesWritten ?? loaded })),
         files: [...files.values()].filter(visible).sort((a, b) => b.date.localeCompare(a.date))
-          .map(file => ({ ...file, downloaded: session.delivered.has(file.id) })) });
+          .map(file => ({ ...file,
+            recipient: file.recipient === timedGroup ? undefined : file.recipient,
+            expired: file.readUntil === undefined ? undefined : file.readUntil <= now(),
+            downloaded: session.delivered.has(file.id) })) });
+    }
+    if (post && recovery) {
+      return json(await transfers.manage(req.headers, token, route === '/api/transfer/cancel'));
     }
     const recipient = req.headers['x-voisin-recipient'];
+    const minutes = req.headers['x-voisin-minutes'];
+    if (post && minutes !== undefined && !limits.includes(minutes))
+      throw fail(400, 'Choose a supported access limit.');
     const validRecipient = () => recipient === undefined || (uuid.test(recipient) &&
       (onPC ? guestSessions().some(([, guest]) => guest.id === recipient) : recipient === session.id));
     const isAuthorized = () => !closing && sessions.get(token) === session && session.expires > Date.now() && (onPC || allowed());
@@ -318,7 +355,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         const sha256 = hash.digest('hex');
         if (req.headers['x-voisin-sha256'] !== undefined && req.headers['x-voisin-sha256'] !== sha256)
           throw fail(422, 'Verification failed.');
-        const meta = { id, name, size, sha256, exchange, device, recipient, date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
+        const meta = { id, name, size, sha256, exchange, device, ...grant(recipient, minutes, now()), date: new Date().toISOString(), source: onPC ? 'PC' : 'Paired device' };
         await commitUpload(directory, temp, meta);
         files.set(id, meta);
         return json(meta);
@@ -333,7 +370,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       return json({ loaded: job.loaded, total: job.total, state: job.state });
     }
     if (get && (route.startsWith('/f/') || route.startsWith('/zip/'))) {
-      const url = new URL(route, 'http://' + host);
+      const url = new URL(route, origin);
       const [, type, key] = url.pathname.split('/');
       const jobId = url.searchParams.get('job');
       const single = type === 'f';
@@ -418,7 +455,10 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   const servers = new Set();
   const inFlight = new Set();
   async function bind(ip) {
-    const server = http.createServer({ requestTimeout: 0, headersTimeout: 15000 }, (req, res) => {
+    // The local tray and web controls remain bound to loopback. All remote
+    // sessions, QR links, transfers and peer messages use the same LAN mode.
+    const options = { requestTimeout: 0, headersTimeout: 15000 };
+    const handler = (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'no-referrer');
@@ -431,7 +471,10 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
       });
       inFlight.add(request);
       request.finally(() => inFlight.delete(request));
-    });
+    };
+    const server = security && ip !== '127.0.0.1'
+      ? https.createServer({ ...options, ...security.server, handshakeTimeout: 15000 }, handler)
+      : http.createServer(options, handler);
     server.setTimeout(120000);
     await new Promise((resolve, reject) => server.once('error', reject).listen(port, ip, resolve));
     servers.add(server);
@@ -469,14 +512,18 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
         if (!address) lan = await selectInterface();
         const current = () => !closing && probe === latestProbe && Date.now() < probe.until;
         if (!current() || !lan || !probe.ips.includes(lan.address)) return;
+        if (!addressAllowed()) {
+          networkMessage = 'The TLS certificate is expired or does not cover this address. Check the host and restart Voisin.';
+          return;
+        }
         listener = await bind(lan.address);
-        if (!current()) {
+        if (!current() || !addressAllowed()) {
           await shutdown(listener); listener = undefined;
           return;
         }
         rotateCode();
         allowedUntil = probe.until;
-        lanUrl = 'http://' + lan.address + ':' + port;
+        lanUrl = transport + '://' + lan.address + ':' + port;
         startDiscovery();
       } else if (discoveryUnavailable && Date.now() >= retryDiscoveryAt) startDiscovery();
     }).catch(() => { networkMessage = 'Network interface unavailable. Retrying…'; });
@@ -492,7 +539,7 @@ export async function start({ port = Number(process.env.VOISIN_PORT || 47831),
   });
   const watchdog = setInterval(() => {
     for (const [key, session] of sessions) if (session.expires <= Date.now()) revokeSession(key);
-    if (listener && Date.now() >= allowedUntil) {
+    if (listener && !allowed()) {
       reconcile();
     }
   }, 400);

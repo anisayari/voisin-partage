@@ -1,4 +1,5 @@
 import * as fs from 'node:fs/promises';
+import { securePost } from './transport.js';
 import path from 'node:path';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, verify, createHmac, timingSafeEqual } from 'node:crypto';
 
@@ -45,7 +46,6 @@ async function readMessage(stream) {
   } catch {}
   throw fail(400, 'Invalid pairing message.');
 }
-const transcript = c => ['voisin-peer-v1', c.host, c.client, c.name, c.action, c.nonce];
 const pinProof = (pin, fields) => createHmac('sha256', pin).update(encode(fields)).digest('hex');
 const expiring = (map, lifetime) => {
   const now = Date.now();
@@ -53,12 +53,17 @@ const expiring = (map, lifetime) => {
   return now + lifetime;
 };
 
-export async function createPeers({ folder, name, allowed, checkAttempts, checkCode, revoke }) {
+export async function createPeers({ folder, name, tls, allowed, checkAttempts, checkCode, revoke }) {
+  // A signed HTTPS beacon is deliberately not a legacy HTTP advertisement.
+  const protocolId = tls ? 'voisin-lan-https-v1' : 'voisin-lan-v1';
+  const transcript = c => [tls ? 'voisin-peer-https-v1' : 'voisin-peer-v1', c.host, c.client, c.name, c.action, c.nonce];
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   const identity = await readIdentity(folder);
   const id = createPublicKey(identity).export({ type: 'spki', format: 'der' }).toString('base64url');
   const signed = fields => sign(null, encode(fields), identity).toString('base64url');
-  const filename = path.join(folder, 'favorites.json');
+  // A favorite enrolled over the legacy unencrypted channel is not an
+  // authorization to join a subsequently configured HTTPS room (or vice versa).
+  const filename = path.join(folder, tls ? 'favorites-https.json' : 'favorites.json');
   let favorites;
   try { favorites = new Map(JSON.parse(await fs.readFile(filename, 'utf8'))); }
   catch (error) { if (error.code !== 'ENOENT') throw error; favorites = new Map(); }
@@ -85,13 +90,13 @@ export async function createPeers({ folder, name, allowed, checkAttempts, checkC
     return task;
   }
   function beacon(port) {
-    const fields = ['voisin-lan-v1', id, name, port, boot, Date.now()];
+    const fields = [protocolId, id, name, port, boot, Date.now()];
     return { fields, sig: signed(fields) };
   }
   function receive(packet, address) {
     if (!allowed() || !Array.isArray(packet?.fields) || packet.fields.length !== 6) return;
     const [protocol, key, label, port, incarnation, stamp] = packet.fields;
-    if (protocol !== 'voisin-lan-v1' || key === id || !cleanName(label) ||
+    if (protocol !== protocolId || key === id || !cleanName(label) ||
         !Number.isInteger(port) || port < 1 || port > 65535 || !/^[a-f0-9]{64}$/.test(incarnation) || !Number.isSafeInteger(stamp) ||
         !valid(key, packet.fields, packet.sig)) return;
     // Measure presence with our own clock; peer clocks need not agree.
@@ -103,24 +108,30 @@ export async function createPeers({ folder, name, allowed, checkAttempts, checkC
       temporary.delete(key); revoke(key); boots.delete(key);
     }
     if (temporary.has(key)) boots.set(key, incarnation);
-    nearby.set(key, { name: label, url: 'http://' + address + ':' + port, boot: incarnation, stamp, until });
+    nearby.set(key, { name: label, url: (tls ? 'https://' : 'http://') + address + ':' + port, boot: incarnation, stamp, until });
   }
   function list() {
     expiring(nearby, 0);
     const visible = allowed() ? nearby : new Map();
     return [...new Set([...favorites.keys(), ...temporary.keys(), ...visible.keys()])].map(key => ({
       id: key, name: visible.get(key)?.name || favorites.get(key) || temporary.get(key),
-      address: visible.get(key)?.url.slice(7), online: visible.has(key), paired: trusted(key), favorite: favorites.has(key)
+      address: visible.has(key) ? new URL(visible.get(key).url).host : undefined, online: visible.has(key), paired: trusted(key), favorite: favorites.has(key)
     })).sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   async function remote(peer, endpoint, body) {
     let response;
     try {
-      response = await fetch(peer.url + '/api/desktop/' + endpoint, { method: 'POST', redirect: 'error',
-        headers: { 'X-Voisin': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(4500) });
+      const url = peer.url + '/api/desktop/' + endpoint;
+      const options = { headers: { 'X-Voisin': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(4500) };
+      response = tls ? await securePost(url, tls, options)
+        : await fetch(url, { ...options, method: 'POST', redirect: 'error' });
       const result = await readMessage(response.body);
       if (response.ok) return result;
-    } catch { throw fail(503, 'This computer is unreachable. Check its network and firewall.'); }
+    } catch {
+      throw fail(503, tls ? 'Could not verify or reach this HTTPS computer. Check the address, certificate and peer CA.'
+        : 'This computer is unreachable. Check its network and firewall.');
+    }
     if (response.status === 429) throw fail(429, 'Too many attempts. Try again in a minute.');
     if (response.status === 401) throw fail(401, 'Incorrect pairing code.');
     if (response.status === 403) throw fail(403, 'Pair again using the code on the other computer.');

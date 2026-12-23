@@ -50,7 +50,7 @@ function row(peer) {
   if (peer.paired) actions.append(button('Forget', async () => {
     if (!confirm('Forget ' + peer.name + ' and revoke its access to this computer?')) return;
     await action(peer.id, 'forget');
-    $('peer-feedback').textContent = 'Pairing removed.';
+    $('peer-feedback').textContent = 'Pairing removed here. Reconnecting this computer requires pairing again. Saved downloads remain.';
     await reload();
   }, 'remove'));
   li.append(info, actions);

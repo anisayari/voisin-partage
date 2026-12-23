@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { assertFolder, storedPath } from './transfers.js';
+import { validWindow } from './audience.js';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
@@ -114,7 +115,7 @@ export async function loadOrClear({ directory, safeFilename, clearOnExit, files,
       const info = path.join(folder, 'info.json');
       const meta = await record(info);
       checkName(meta, id, safeFilename);
-      if (typeof meta.date !== 'string' || !Number.isFinite(Date.parse(meta.date)) ||
+      if (!validWindow(meta) || typeof meta.date !== 'string' || !Number.isFinite(Date.parse(meta.date)) ||
           (meta.exchange && !uuid.test(meta.exchange)) ||
         (meta.recipient !== undefined && (typeof meta.recipient !== 'string' || !uuid.test(meta.recipient))) ||
           (meta.sha256 !== undefined && !/^[0-9a-f]{64}$/.test(meta.sha256))) throw new Error('Invalid upload metadata.');
